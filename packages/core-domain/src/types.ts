@@ -233,12 +233,28 @@ export interface MultiRailTransaction {
   updatedAt: string;
 }
 
+// ==========================
+// Rail adapters
+// ==========================
+export type Rail =
+    | 'card'
+    | 'bank_transfer'
+    | 'open_banking'
+    | 'mobile_money'
+    | 'wallet'
+    | 'stablecoin'
+    | 'fx'
+    | 'card_issuing';
+
 export type RailCapabilities = {
-    rails: ("card"|"bank_transfer"|"open_banking"|"mobile_money"|"wallet")[];
+    rails: Rail[];
     currencies: string[];
     countries: string[];
     features: string[]; // 3DS2, mandate, tokenization, payouts, refunds
 };
+
+/** Provider-specific escape hatch. Anything here is passed to the provider as-is. */
+export type ProviderOptions = Record<string, any>;
 
 export type ProviderIntentRef = {
     id: string;
@@ -246,6 +262,14 @@ export type ProviderIntentRef = {
     status: 'pending'|'completed'|'failed';
     createdAt: string;
     updatedAt: string;
+    /** What the payer has to do next, e.g. send a bank transfer to the returned details. */
+    nextAction?: {
+        type: 'redirect' | 'bank_transfer' | 'crypto_deposit';
+        url?: string;
+        instructions?: Record<string, any>;
+    };
+    /** Untouched provider response, for debugging and fields Finx does not model yet. */
+    raw?: unknown;
 }
 
 export type RefundRef = {
@@ -254,9 +278,13 @@ export type RefundRef = {
     amount: number;
 }
 
+export type PayoutStatus = 'pending' | 'processing' | 'completed' | 'failed' | 'reversed' | 'cancelled';
+
 export type PayoutRef = {
     id: string;
     transactionId: string;
+    status?: PayoutStatus;
+    raw?: unknown;
 }
 
 export type VARef = {
@@ -265,28 +293,75 @@ export type VARef = {
     status: VirtualAccountStatus;
     createdAt: string;
     updatedAt: string;
+    currency?: string;
+    accountNumber?: string;
+    routingNumber?: string;
+    sortCode?: string;
+    iban?: string;
+    bankName?: string;
+    raw?: unknown;
 }
 
 export type CoreEvent = {
     type: string;
     data: any;
+    id?: string;
+    provider?: string;
+    raw?: unknown;
 }
 
 export type PaymentIntent = {
+    /** Amount in minor units (e.g. kobo, cents, pence). */
     amount: number;
     currency: string;
     description?: string;
+    reference?: string;
+    customer?: { id?: string; email?: string; name?: string };
     metadata?: Record<string, any>;
+    providerOptions?: ProviderOptions;
+}
+
+export type Beneficiary = {
+    /** Provider-side id of an existing beneficiary / counterparty / external account. */
+    id?: string;
+    name?: string;
+    type?: 'individual' | 'business';
+    email?: string;
+    country?: string;
+    bank?: {
+        accountNumber?: string;
+        sortCode?: string;
+        iban?: string;
+        swiftBic?: string;
+        routingNumber?: string;
+        bankCode?: string;
+        bankName?: string;
+    };
+    wallet?: { address: string; network: string };
 }
 
 export type PayoutRequest = {
+    /** Amount in minor units. */
     amount: number;
     currency: string;
+    /** Your unique reference. Adapters use it as the idempotency key where the provider supports one. */
+    reference?: string;
+    narration?: string;
+    /** Provider account / wallet the money leaves from. */
+    sourceAccountId?: string;
+    beneficiary?: Beneficiary;
+    metadata?: Record<string, any>;
+    providerOptions?: ProviderOptions;
 }
 
 export type VARequest = {
     name: string;
+    currency?: string;
+    customerId?: string;
+    providerOptions?: ProviderOptions;
 }
+
+export type WebhookHeaders = Record<string, string | string[] | undefined>;
 
 export interface RailAdapter {
     key: string; // e.g. "flutterwave", "paystack"
@@ -302,7 +377,12 @@ export interface RailAdapter {
     // Virtual Accounts
     createVA(req: VARequest): Promise<VARef>;
     closeVA(id: string): Promise<void>;
-// Webhooks
-    verifyWebhook(sigHeader: string, payload: string): boolean;
+    // Webhooks
+    /**
+     * @param sigHeader the provider's signature header value
+     * @param payload   the raw request body, exactly as received (do not re-serialise parsed JSON)
+     * @param headers   all request headers, for providers that sign more than one header
+     */
+    verifyWebhook(sigHeader: string, payload: string, headers?: WebhookHeaders): boolean;
     mapWebhook(event: any): CoreEvent; // normalise → core event
 }

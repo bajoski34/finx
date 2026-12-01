@@ -20,6 +20,7 @@ module.exports = [
     },
     rules: {
       'no-unused-vars': 'off',
+      'no-redeclare': 'off', // TypeScript checks this, and the base rule breaks on overloads
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       'prefer-const': 'error',
       'no-var': 'error',
@@ -43,6 +44,7 @@ module.exports = [
     },
     rules: {
       'no-unused-vars': 'off',
+      'no-redeclare': 'off', // TypeScript checks this, and the base rule breaks on overloads
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       'prefer-const': 'error',
       'no-var': 'error',

@@ -1,16 +1,40 @@
 {
-  "name": "@finx/adapter",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
+  "name": "@finx/adapters",
+  "version": "0.2.0",
+  "description": "Provider adapters for Finx: Bridge, Nuvion, Sokin, Jeeves, Flutterwave and a sandbox, behind one RailAdapter interface.",
+  "main": "./src/index.js",
+  "keywords": [
+    "payments",
+    "fintech",
+    "bridge",
+    "nuvion",
+    "sokin",
+    "jeeves",
+    "flutterwave",
+    "stablecoin",
+    "payouts",
+    "adapter"
+  ],
+  "author": "Abraham Olaobaju",
   "license": "ISC",
-  "packageManager": "pnpm@10.13.1",
-  "devDependencies": {
-    "@types/node": "^24.3.1"
+  "types": "./src/index.d.ts",
+  "type": "commonjs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/adapter"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@finx/core-domain": "0.2.0"
   }
 }

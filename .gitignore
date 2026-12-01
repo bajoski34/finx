@@ -7,3 +7,14 @@ node_modules
 
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
+# build output and editor files
+dist
+coverage
+tmp
+.idea
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+.env
+.env.*
+!.env.example

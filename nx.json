@@ -7,5 +7,19 @@
     "default": {
       "runner": "nx/tasks-runners/default"
     }
+  },
+  "targetDefaults": {
+    "build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "cache": true
+    },
+    "test": {
+      "cache": true
+    },
+    "lint": {
+      "cache": true
+    }
   }
 }

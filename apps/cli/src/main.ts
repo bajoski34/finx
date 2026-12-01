@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { Command } from 'commander';
+import { findAdapters, getManifest, listAdapters } from '@finx/adapters';
 
 const program = new Command();
 
@@ -26,10 +27,36 @@ adapterCmd
 adapterCmd
   .command('list')
   .description('List available adapters')
-  .action(() => {
-    console.log('📋 Available adapters:');
-    console.log('  - sandbox (mock provider for tests & demos)');
-    // TODO: Implement adapter discovery
+  .option('-c, --currency <code>', 'Only adapters that support this currency')
+  .option('-r, --rail <rail>', 'Only adapters that support this rail (bank_transfer, stablecoin, ...)')
+  .option('--json', 'Print JSON')
+  .action((options) => {
+    const manifests = options.currency || options.rail
+      ? findAdapters({ currency: options.currency, rail: options.rail, includePlanned: true })
+      : listAdapters();
+    if (options.json) {
+      console.log(JSON.stringify(manifests, null, 2));
+      return;
+    }
+    console.log('Available adapters:\n');
+    for (const m of manifests) {
+      const name = (m.displayName ?? m.key).padEnd(12);
+      const maturity = `[${m.maturity ?? 'unknown'}]`.padEnd(10);
+      console.log(`  ${m.key.padEnd(12)} ${name} ${maturity} ${m.capabilities.rails.join(', ')}`);
+    }
+  });
+
+adapterCmd
+  .command('info <key>')
+  .description('Show what an adapter supports and how to configure it')
+  .action((key) => {
+    const m = getManifest(key);
+    if (!m) {
+      console.error(`Unknown adapter "${key}". Run "finx adapter list".`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(JSON.stringify(m, null, 2));
   });
 
 // Sandbox commands

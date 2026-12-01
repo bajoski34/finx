@@ -73,6 +73,17 @@ interface RailAdapter {
 }
 ```
 
+### Creating adapters
+
+```typescript
+import { createAdapter, listAdapters } from '@finx/adapters';
+
+const bridge = createAdapter('bridge', { apiKey: process.env.BRIDGE_API_KEY!, customerId: 'cus_123' });
+listAdapters(); // manifests for sandbox, flutterwave, bridge, nuvion, sokin, jeeves
+```
+
+See [docs/providers.md](docs/providers.md) for each provider's configuration.
+
 ### Sandbox Adapter
 
 The framework includes a sandbox adapter for testing:
@@ -139,11 +150,13 @@ GET /health
 
 ### Adding a New Adapter
 
-1. Create adapter package in `packages/adapters/[provider]`
-2. Implement `RailAdapter` interface
-3. Add manifest with capabilities
-4. Add tests
-5. Register in orchestration layer
+1. Create `packages/adapter/src/[provider]/` with a `manifest.ts` and an adapter class extending `BaseAdapter`
+2. Use the shared `HttpClient` and error types from `packages/adapter/src/common`
+3. Add tests with `mockFetch` (no network calls)
+4. Register it in `packages/adapter/src/registry.ts` and export it from `src/index.ts`
+5. Document it in `docs/providers.md`
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#adding-or-improving-a-provider) for the full checklist.
 
 ### CLI Commands
 
@@ -174,7 +187,7 @@ npx nx test adapter
 npx nx test idempotency
 
 # Run with coverage
-npm run test:coverage
+npx nx run-many -t test --coverage
 ```
 
 ## Deployment
@@ -239,6 +252,7 @@ OTEL_ENDPOINT=http://localhost:4317
 - [ ] Webhook handling
 - [ ] Ledger v1 implementation
 - [ ] Router and orchestration
+- [x] Bridge, Nuvion and Sokin adapters; Jeeves placeholder
 - [ ] Real adapter (Flutterwave/Paystack)
 
 ### Future Features
@@ -250,10 +264,10 @@ OTEL_ENDPOINT=http://localhost:4317
 
 ## License
 
-ISC License - see LICENSE file for details.
+ISC License - see [LICENSE](LICENSE) for details.
 
 ## Support
 
-- Documentation: [GitHub Wiki]
-- Issues: [GitHub Issues]
-- Discussions: [GitHub Discussions]
+- Provider setup: [docs/providers.md](docs/providers.md)
+- Issues: [GitHub Issues](https://github.com/bajoski34/finx/issues)
+- Security: [SECURITY.md](SECURITY.md)
