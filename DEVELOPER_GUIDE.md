@@ -76,7 +76,7 @@ interface RailAdapter {
 ### Creating adapters
 
 ```typescript
-import { createAdapter, listAdapters } from '@finx/adapters';
+import { createAdapter, listAdapters } from '@finxjs/adapters';
 
 const bridge = createAdapter('bridge', { apiKey: process.env.BRIDGE_API_KEY!, customerId: 'cus_123' });
 listAdapters(); // manifests for sandbox, flutterwave, bridge, nuvion, sokin, jeeves
@@ -89,7 +89,7 @@ See [docs/providers.md](docs/providers.md) for each provider's configuration.
 The framework includes a sandbox adapter for testing:
 
 ```typescript
-import { SandboxAdapter } from '@finx/adapters';
+import { SandboxAdapter } from '@finxjs/adapters';
 
 const adapter = new SandboxAdapter();
 const intent = await adapter.createPaymentIntent({
@@ -104,7 +104,7 @@ const intent = await adapter.createPaymentIntent({
 Built-in request idempotency ensures safe retries:
 
 ```typescript
-import { IdempotencyService } from '@finx/idempotency';
+import { IdempotencyService } from '@finxjs/idempotency';
 
 const service = new IdempotencyService();
 const key = service.generateKey('POST', '/payments', body, orgId);
@@ -116,7 +116,7 @@ const cached = await service.checkIdempotency(key);
 Structured observability with OpenTelemetry and Mixpanel:
 
 ```typescript
-import { OpenTelemetryProvider, MixpanelProvider } from '@finx/telemetry';
+import { OpenTelemetryProvider, MixpanelProvider } from '@finxjs/telemetry';
 
 const otel = new OpenTelemetryProvider();
 const span = otel.createSpan('payment.create', { rail: 'sandbox' });

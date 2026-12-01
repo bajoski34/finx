@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { Command } from 'commander';
-import { findAdapters, getManifest, listAdapters } from '@finx/adapters';
+import { findAdapters, getManifest, listAdapters } from '@finxjs/adapters';
 
 const program = new Command();
 

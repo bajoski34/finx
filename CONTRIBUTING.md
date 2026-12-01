@@ -54,9 +54,9 @@ House rules for adapters:
 
 ## Releasing (maintainers)
 
-1. Bump `version` in `packages/core-domain/package.json` and `packages/adapter/package.json` (keep them in lockstep, and update the adapter's `@finx/core-domain` dependency).
+1. Bump `version` in `packages/core-domain/package.json` and `packages/adapter/package.json` (keep them in lockstep, and update the adapter's `@finxjs/core-domain` dependency).
 2. Merge to `main`, then publish a GitHub release tagged `vX.Y.Z`.
-3. The Release workflow runs CI, installs the packed packages into an empty project, checks the tag matches, and publishes to npm with provenance. It needs an `NPM_TOKEN` repository secret.
+3. The Release workflow runs CI, installs the packed packages into an empty project, checks the tag matches, and publishes to npm with provenance. It needs an `NPM_TOKEN` repository secret from an npm account that can publish to the `finxjs` org.
 
 You can run the Release workflow manually with `dry_run` to see what would be published.
 

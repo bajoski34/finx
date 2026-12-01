@@ -3,7 +3,7 @@
 Every adapter is created the same way:
 
 ```ts
-import { createAdapter } from '@finx/adapters';
+import { createAdapter } from '@finxjs/adapters';
 const adapter = createAdapter('<key>', config);
 ```
 

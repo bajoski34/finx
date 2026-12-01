@@ -9,7 +9,7 @@ import {
   VARequest,
   VARef,
   CoreEvent
-} from '@finx/core-domain';
+} from '@finxjs/core-domain';
 
 /**
  * Sandbox rail adapter for testing and development

@@ -10,7 +10,7 @@ import {
   VARef,
   VARequest,
   WebhookHeaders,
-} from '@finx/core-domain';
+} from '@finxjs/core-domain';
 import { BaseAdapter } from '../common/base-adapter';
 import { ConfigError, ProviderError } from '../common/errors';
 import { FetchLike, HttpClient } from '../common/http';

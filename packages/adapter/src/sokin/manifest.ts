@@ -1,7 +1,7 @@
 import { AdapterManifest } from '../type';
 
 export const sokinManifest: AdapterManifest = {
-  name: '@finx/sokin-adapter',
+  name: '@finxjs/sokin-adapter',
   key: 'sokin',
   version: '0.1.0',
   displayName: 'Sokin',

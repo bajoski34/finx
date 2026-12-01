@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { WebhookHeaders } from '@finx/core-domain';
+import { WebhookHeaders } from '@finxjs/core-domain';
 
 /** ISO 4217 minor-unit exponents that are not 2. */
 const EXPONENTS: Record<string, number> = {

@@ -10,7 +10,7 @@ import {
   VARef,
   VARequest,
   WebhookHeaders,
-} from '@finx/core-domain';
+} from '@finxjs/core-domain';
 import { AdapterManifest } from '../type';
 import { NotSupportedError } from './errors';
 

@@ -14,16 +14,16 @@
     "skipDefaultLibCheck": true,
     "baseUrl": ".",
     "paths": {
-      "@finx/contracts": ["packages/contracts/src/index.ts"],
-      "@finx/core-domain": ["packages/core-domain/src/index.ts"],
-      "@finx/orchestration": ["packages/orchestration/src/index.ts"],
-      "@finx/ledger": ["packages/ledger/src/index.ts"],
-      "@finx/adapters": ["packages/adapter/src/index.ts"],
-      "@finx/plugins": ["packages/plugins/src/index.ts"],
-      "@finx/telemetry": ["packages/telemetry/src/index.ts"],
-      "@finx/storage": ["packages/storage/src/index.ts"],
-      "@finx/laravel-adapter": ["packages/laravel-adapter/src/index.ts"],
-      "@finx/idempotency": ["packages/idempotency/src/index.ts"]
+      "@finxjs/contracts": ["packages/contracts/src/index.ts"],
+      "@finxjs/core-domain": ["packages/core-domain/src/index.ts"],
+      "@finxjs/orchestration": ["packages/orchestration/src/index.ts"],
+      "@finxjs/ledger": ["packages/ledger/src/index.ts"],
+      "@finxjs/adapters": ["packages/adapter/src/index.ts"],
+      "@finxjs/plugins": ["packages/plugins/src/index.ts"],
+      "@finxjs/telemetry": ["packages/telemetry/src/index.ts"],
+      "@finxjs/storage": ["packages/storage/src/index.ts"],
+      "@finxjs/laravel-adapter": ["packages/laravel-adapter/src/index.ts"],
+      "@finxjs/idempotency": ["packages/idempotency/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]
