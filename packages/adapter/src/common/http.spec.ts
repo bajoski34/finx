@@ -71,5 +71,7 @@ describe('timingSafeEqualStr', () => {
     expect(timingSafeEqualStr('secret', 'secreT')).toBe(false);
     expect(timingSafeEqualStr('secret', 's')).toBe(false);
     expect(timingSafeEqualStr('', '')).toBe(true);
+    expect(timingSafeEqualStr('secret', 'secret\u0000')).toBe(false);
+    expect(timingSafeEqualStr('', 'x')).toBe(false);
   });
 });
