@@ -59,12 +59,12 @@ jobs:
           echo "${TIGERBEETLE_SHA256}  tb.zip" | sha256sum -c -
           unzip -q tb.zip -d tb
           ./tb/tigerbeetle format --cluster=0 --replica=0 --replica-count=1 --development ./tb/0_0.tigerbeetle
-          ./tb/tigerbeetle start --addresses=3000 --development ./tb/0_0.tigerbeetle > tb/log.txt 2>&1 &
+          ./tb/tigerbeetle start --addresses=127.0.0.1:3000 --development ./tb/0_0.tigerbeetle > tb/log.txt 2>&1 &
           sleep 2
       - name: Ledger tests (memory, Postgres, TigerBeetle)
         env:
           FINX_TEST_PG_URL: postgres://finx:finx@localhost:5432/finx_test
-          FINX_TEST_TB_ADDRESS: '3000'
+          FINX_TEST_TB_ADDRESS: '127.0.0.1:3000'
         run: npx nx test ledger --skip-nx-cache
       - if: failure()
         run: cat tb/log.txt || true
