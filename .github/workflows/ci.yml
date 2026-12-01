@@ -22,3 +22,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ci
+      - run: ./scripts/smoke-test-packages.sh

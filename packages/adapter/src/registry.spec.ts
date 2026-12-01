@@ -14,13 +14,14 @@ describe('adapter registry', () => {
     expect(createAdapter('bridge', { apiKey: 'k' }).key).toBe('bridge');
     expect(createAdapter('nuvion', { apiKey: 'k' }).key).toBe('nuvion');
     expect(createAdapter('sokin', { clientId: 'a', clientSecret: 'b' }).key).toBe('sokin');
+    expect(createAdapter('flutterwave', { secretKey: 'FLWSECK_TEST-x' }).key).toBe('flutterwave');
     expect(createAdapter('jeeves').key).toBe('jeeves');
     expect(() => createAdapter('nope')).toThrow(ConfigError);
   });
 
   it('finds adapters by capability and hides planned ones by default', () => {
     const gbp = findAdapters({ currency: 'gbp', feature: 'payouts' }).map((m) => m.key);
-    expect(gbp).toEqual(expect.arrayContaining(['nuvion', 'sokin']));
+    expect(gbp).toEqual(expect.arrayContaining(['nuvion', 'sokin', 'flutterwave']));
     expect(gbp).not.toContain('jeeves');
     expect(findAdapters({ rail: 'stablecoin' }).map((m) => m.key)).toEqual(expect.arrayContaining(['bridge', 'nuvion']));
   });

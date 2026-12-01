@@ -4,7 +4,7 @@ import { ConfigError } from './common/errors';
 import { sandboxManifest } from './sandbox/manifest';
 import { SandboxAdapter } from './sandbox/sandbox-adapter';
 import { flutterwaveManifest } from './flutterwave/manifest';
-import { FlutterwaveAdapter } from './flutterwave/flutterwave-adapter';
+import { FlutterwaveAdapter, FlutterwaveConfig } from './flutterwave/flutterwave-adapter';
 import { bridgeManifest } from './bridge/manifest';
 import { BridgeAdapter, BridgeConfig } from './bridge/bridge-adapter';
 import { nuvionManifest } from './nuvion/manifest';
@@ -16,7 +16,7 @@ import { JeevesAdapter, JeevesConfig } from './jeeves/jeeves-adapter';
 
 export interface AdapterConfigs {
   sandbox: Record<string, never> | undefined;
-  flutterwave: Record<string, any> | undefined;
+  flutterwave: FlutterwaveConfig;
   bridge: BridgeConfig;
   nuvion: NuvionConfig;
   sokin: SokinConfig;
@@ -39,7 +39,7 @@ export function registerAdapter(manifest: AdapterManifest, create: (config: any)
 }
 
 registerAdapter(sandboxManifest, () => new SandboxAdapter());
-registerAdapter(flutterwaveManifest, () => new FlutterwaveAdapter());
+registerAdapter(flutterwaveManifest, (c) => new FlutterwaveAdapter(c));
 registerAdapter(bridgeManifest, (c) => new BridgeAdapter(c));
 registerAdapter(nuvionManifest, (c) => new NuvionAdapter(c));
 registerAdapter(sokinManifest, (c) => new SokinAdapter(c));

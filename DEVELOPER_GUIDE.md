@@ -253,7 +253,8 @@ OTEL_ENDPOINT=http://localhost:4317
 - [ ] Ledger v1 implementation
 - [ ] Router and orchestration
 - [x] Bridge, Nuvion and Sokin adapters; Jeeves placeholder
-- [ ] Real adapter (Flutterwave/Paystack)
+- [x] Flutterwave v3 adapter
+- [ ] Paystack adapter
 
 ### Future Features
 - [ ] Payouts and virtual accounts

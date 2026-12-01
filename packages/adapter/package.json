@@ -1,7 +1,7 @@
 {
   "name": "@finx/adapters",
-  "version": "0.2.0",
-  "description": "Provider adapters for Finx: Bridge, Nuvion, Sokin, Jeeves, Flutterwave and a sandbox, behind one RailAdapter interface.",
+  "version": "0.3.0",
+  "description": "Provider adapters for Finx: Flutterwave, Bridge, Nuvion, Sokin, Jeeves and a sandbox, behind one RailAdapter interface.",
   "main": "./src/index.js",
   "keywords": [
     "payments",
@@ -35,6 +35,11 @@
     "access": "public"
   },
   "dependencies": {
-    "@finx/core-domain": "0.2.0"
-  }
+    "@finx/core-domain": "0.3.0"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
 }
