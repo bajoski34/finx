@@ -27,6 +27,7 @@ describe('SokinAdapter', () => {
     await sokin.createPayout({
       amount: 100,
       currency: 'GBP',
+      reference: 'pay-2',
       sourceAccountId: 'CCA-GBP-1',
       beneficiary: { id: 'BEN-1' },
       providerOptions: { purposeOfPayment: 'Commercial' },
@@ -50,8 +51,20 @@ describe('SokinAdapter', () => {
   it('requires a purpose of payment', async () => {
     const sokin = new SokinAdapter({ clientId: 'id', clientSecret: 's', fetch: mockFetch([tokenRoute]).fetch });
     await expect(
-      sokin.createPayout({ amount: 1, currency: 'GBP', sourceAccountId: 'c', beneficiary: { id: 'b' } }),
-    ).rejects.toBeInstanceOf(ConfigError);
+      sokin.createPayout({ amount: 1, currency: 'GBP', reference: 'r', sourceAccountId: 'c', beneficiary: { id: 'b' } }),
+    ).rejects.toThrow(/purposeOfPayment/);
+    await expect(
+      sokin.createPayout({ amount: 1, currency: 'GBP', sourceAccountId: 'c', beneficiary: { id: 'b' }, providerOptions: { purposeOfPayment: 'x' } }),
+    ).rejects.toThrow(/reference/);
+  });
+
+  it('never exposes the client secret or access token when logged', async () => {
+    const { fetch } = mockFetch([tokenRoute]);
+    const sokin = new SokinAdapter({ clientId: 'id', clientSecret: 'TOPSECRET', webhookAuthKey: 'TOPSECRET2', fetch });
+    await sokin.health();
+    const dump = require('node:util').inspect(sokin, { depth: 10, showHidden: true }) + JSON.stringify(sokin);
+    expect(dump).not.toContain('TOPSECRET');
+    expect(dump).not.toContain('tok_1');
   });
 
   it('follows the instruction request to its instruction for status', async () => {

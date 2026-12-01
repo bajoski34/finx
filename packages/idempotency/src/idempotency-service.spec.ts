@@ -1,4 +1,5 @@
 import { IdempotencyService } from './idempotency-service';
+import { IdempotencyCapacityError, IdempotencyConflictError, IdempotencyMismatchError } from './types';
 
 describe('IdempotencyService', () => {
   let service: IdempotencyService;
@@ -69,5 +70,75 @@ describe('IdempotencyService', () => {
     
     expect(stats.totalKeys).toBe(2);
     expect(stats.lockedKeys).toBe(2);
+  });
+});
+describe('IdempotencyService security', () => {
+  const ok = { statusCode: 201, headers: {}, body: { id: 'po_1' }, createdAt: '' };
+
+  it('expires stored responses based on the stored record', async () => {
+    const service = new IdempotencyService({ defaultTtlSeconds: 1 });
+    const k1 = service.generateKey('POST', '/payouts', '{"amount":100}', 'org1', 'key-1');
+    await service.checkIdempotency(k1);
+    await service.storeResponse(k1, ok);
+    await new Promise((r) => setTimeout(r, 1100));
+    const k2 = service.generateKey('POST', '/payouts', '{"amount":100}', 'org1', 'key-1');
+    expect(await service.checkIdempotency(k2)).toBeNull();
+  });
+
+  it('cannot be made to collide across organisations', () => {
+    const service = new IdempotencyService();
+    const a = service.generateKey('POST', '/p', 'B', 'X:Y');
+    const b = service.generateKey('POST', '/p', 'B:X', 'Y');
+    expect(a.key).not.toBe(b.key);
+    expect(service.generateKey('POST', '/p', '{}', 'org1', 'k').key).not.toBe(service.generateKey('POST', '/p', '{}', 'org2', 'k').key);
+  });
+
+  it('lets two identical payouts through when the client sends two keys', async () => {
+    const service = new IdempotencyService();
+    const body = '{"amount":5000,"to":"ada"}';
+    const first = service.generateKey('POST', '/payouts', body, 'org1', 'k-1');
+    const second = service.generateKey('POST', '/payouts', body, 'org1', 'k-2');
+    expect(await service.checkIdempotency(first)).toBeNull();
+    expect(await service.checkIdempotency(second)).toBeNull();
+  });
+
+  it('rejects a reused key with a different body', async () => {
+    const service = new IdempotencyService();
+    const k1 = service.generateKey('POST', '/payouts', '{"amount":100}', 'org1', 'k');
+    await service.checkIdempotency(k1);
+    await service.storeResponse(k1, ok);
+    const tampered = service.generateKey('POST', '/payouts', '{"amount":999999}', 'org1', 'k');
+    await expect(service.checkIdempotency(tampered)).rejects.toBeInstanceOf(IdempotencyMismatchError);
+  });
+
+  it('holds the lock longer than an adapter call can take', async () => {
+    const service = new IdempotencyService();
+    const k = service.generateKey('POST', '/payouts', '{}', 'org1', 'k');
+    await service.checkIdempotency(k);
+    const record = (service as any).storage.get(k.key);
+    expect(Date.parse(record.lockExpiry) - Date.now()).toBeGreaterThan(95_000);
+    await expect(service.checkIdempotency(k)).rejects.toBeInstanceOf(IdempotencyConflictError);
+  });
+
+  it('forgets a key after releaseLock so the client can retry', async () => {
+    const service = new IdempotencyService();
+    const k = service.generateKey('POST', '/payouts', '{}', 'org1', 'k');
+    await service.checkIdempotency(k);
+    await service.releaseLock(k);
+    expect(await service.checkIdempotency(k)).toBeNull();
+  });
+
+  it('stays bounded in size', async () => {
+    const service = new IdempotencyService({ maxEntries: 3 });
+    for (let i = 0; i < 3; i++) {
+      const k = service.generateKey('POST', '/p', `${i}`, 'o', `k${i}`);
+      await service.checkIdempotency(k);
+      await service.storeResponse(k, ok);
+    }
+    await service.checkIdempotency(service.generateKey('POST', '/p', 'x', 'o', 'new'));
+    expect(service.getStats().totalKeys).toBeLessThanOrEqual(3);
+    const full = new IdempotencyService({ maxEntries: 1 });
+    await full.checkIdempotency(full.generateKey('POST', '/p', 'a', 'o', 'a'));
+    await expect(full.checkIdempotency(full.generateKey('POST', '/p', 'b', 'o', 'b'))).rejects.toBeInstanceOf(IdempotencyCapacityError);
   });
 });

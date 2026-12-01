@@ -1,4 +1,5 @@
 import { ProviderError } from './errors';
+import { assertSecureUrl } from './utils';
 
 export type FetchLike = (input: string, init?: {
   method?: string;
@@ -9,6 +10,8 @@ export type FetchLike = (input: string, init?: {
   ok: boolean;
   status: number;
   text(): Promise<string>;
+  /** Present on real fetch responses; used to cap how much of a response is read. */
+  body?: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array }>; cancel(): Promise<void> } } | null;
 }>;
 
 export interface HttpClientOptions {
@@ -23,6 +26,10 @@ export interface HttpClientOptions {
   timeoutMs?: number;
   /** Retries for 429/5xx/network errors. Only used for GETs or requests carrying an idempotency key. */
   maxRetries?: number;
+  /** Largest response body accepted, in bytes. Default 5 MB. */
+  maxResponseBytes?: number;
+  /** Allow a non-https baseUrl. Only for tests against a local mock server. */
+  allowInsecure?: boolean;
 }
 
 export interface RequestOptions {
@@ -39,14 +46,17 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Uses the global fetch (Node 18+) unless one is injected, which also makes adapters easy to test.
  */
 export class HttpClient {
-  private readonly fetchImpl: FetchLike;
+  readonly #fetch: FetchLike;
+  readonly #opts: HttpClientOptions;
 
-  constructor(private readonly opts: HttpClientOptions) {
+  constructor(opts: HttpClientOptions) {
+    this.#opts = opts;
+    assertSecureUrl(opts.baseUrl, opts.provider, opts.allowInsecure);
     const f = opts.fetch ?? (globalThis as any).fetch;
     if (!f) {
       throw new Error('No fetch implementation found. Use Node 18+ or pass `fetch` in the adapter config.');
     }
-    this.fetchImpl = f;
+    this.#fetch = f;
   }
 
   get<T = any>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -61,32 +71,32 @@ export class HttpClient {
     const url = this.buildUrl(path, options.query);
     const headers: Record<string, string> = {
       Accept: 'application/json',
-      ...this.opts.defaultHeaders,
-      ...(await this.opts.authHeaders()),
+      ...this.#opts.defaultHeaders,
+      ...(await this.#opts.authHeaders()),
       ...options.headers,
     };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';
-    if (options.idempotencyKey && this.opts.idempotencyHeader) {
-      headers[this.opts.idempotencyHeader] = options.idempotencyKey;
+    if (options.idempotencyKey && this.#opts.idempotencyHeader) {
+      headers[this.#opts.idempotencyHeader] = options.idempotencyKey;
     }
 
-    const safeToRetry = method === 'GET' || Boolean(options.idempotencyKey && this.opts.idempotencyHeader);
-    const maxRetries = safeToRetry ? (this.opts.maxRetries ?? 2) : 0;
+    const safeToRetry = method === 'GET' || Boolean(options.idempotencyKey && this.#opts.idempotencyHeader);
+    const maxRetries = safeToRetry ? (this.#opts.maxRetries ?? 2) : 0;
 
     for (let attempt = 0; ; attempt++) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), this.opts.timeoutMs ?? 30_000);
+      const timer = setTimeout(() => controller.abort(), this.#opts.timeoutMs ?? 30_000);
       try {
-        const res = await this.fetchImpl(url, {
+        const res = await this.#fetch(url, {
           method,
           headers,
           body: options.body === undefined ? undefined : JSON.stringify(options.body),
           signal: controller.signal,
         });
-        const text = await res.text();
+        const text = await readCapped(res, this.#opts.maxResponseBytes ?? 5 * 1024 * 1024, this.#opts.provider);
         const parsed = parseJson(text);
         if (!res.ok) {
-          const err = new ProviderError(this.opts.provider, res.status, parsed, errorMessage(this.opts.provider, res.status, parsed));
+          const err = new ProviderError(this.#opts.provider, res.status, parsed, errorMessage(this.#opts.provider, res.status, parsed));
           if (err.retryable && attempt < maxRetries) {
             await sleep(backoff(attempt));
             continue;
@@ -100,7 +110,7 @@ export class HttpClient {
           await sleep(backoff(attempt));
           continue;
         }
-        throw new ProviderError(this.opts.provider, 0, null, `${this.opts.provider} request failed: ${(e as Error).message}`);
+        throw new ProviderError(this.#opts.provider, 0, null, `${this.#opts.provider} request failed: ${(e as Error).message}`);
       } finally {
         clearTimeout(timer);
       }
@@ -108,7 +118,7 @@ export class HttpClient {
   }
 
   private buildUrl(path: string, query?: RequestOptions['query']): string {
-    const base = this.opts.baseUrl.replace(/\/+$/, '');
+    const base = this.#opts.baseUrl.replace(/\/+$/, '');
     const url = `${base}/${path.replace(/^\/+/, '')}`;
     if (!query) return url;
     const qs = Object.entries(query)
@@ -117,6 +127,30 @@ export class HttpClient {
       .join('&');
     return qs ? `${url}?${qs}` : url;
   }
+}
+
+async function readCapped(res: Awaited<ReturnType<FetchLike>>, limit: number, provider: string): Promise<string> {
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const text = await res.text();
+    if (Buffer.byteLength(text) > limit) throw new ProviderError(provider, res.status, null, `${provider} response exceeded ${limit} bytes`);
+    return text;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      size += value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        throw new ProviderError(provider, res.status, null, `${provider} response exceeded ${limit} bytes`);
+      }
+      chunks.push(value);
+    }
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 function parseJson(text: string): unknown {

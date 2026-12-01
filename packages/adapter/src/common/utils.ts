@@ -23,18 +23,60 @@ export function minorToDecimalString(amountMinor: number, currency: string): str
   return `${s.slice(0, -exp)}.${s.slice(-exp)}`;
 }
 
-/** "100.50" GBP → 10050. */
+const DECIMAL = /^(-)?(\d+)(?:\.(\d+))?$/;
+
+/**
+ * "100.50" GBP → 10050. Extra decimal places are truncated, never rounded up.
+ * Throws on anything that is not a plain decimal (exponents, NaN, empty strings).
+ */
 export function decimalToMinor(amount: string | number, currency: string): number {
   const exp = currencyExponent(currency);
-  const [whole, frac = ''] = String(amount).split('.');
-  return Number(whole) * 10 ** exp + Number((frac + '0'.repeat(exp)).slice(0, exp) || 0);
+  const text = typeof amount === 'number' ? numberToPlainString(amount) : String(amount).trim();
+  const m = DECIMAL.exec(text);
+  if (!m) throw new RangeError(`not a decimal amount: ${JSON.stringify(amount)}`);
+  const [, sign, whole, frac = ''] = m;
+  const minor = Number(whole) * 10 ** exp + Number((frac + '0'.repeat(exp)).slice(0, exp) || 0);
+  if (!Number.isSafeInteger(minor)) throw new RangeError(`amount out of range: ${JSON.stringify(amount)}`);
+  return sign ? -minor : minor;
 }
 
+function numberToPlainString(n: number): string {
+  // String() gives the shortest form that round-trips (2499.99 stays "2499.99"). Only tiny values
+  // come back in exponent form; toFixed is safe for those because they have few significant digits.
+  const s = String(n);
+  if (!/e/i.test(s) || !Number.isFinite(n) || Math.abs(n) >= 1e21) return s;
+  return n.toFixed(20).replace(/\.?0+$/, '');
+}
+
+/**
+ * Constant-time string comparison without hashing. Both values are zero-padded to the same
+ * length and compared in full before the lengths are checked, so a mismatch does not return
+ * early or reveal how long the secret is.
+ */
 export function timingSafeEqualStr(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  if (ab.length !== bb.length) return false;
-  return crypto.timingSafeEqual(ab, bb);
+  const ab = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  const len = Math.max(ab.length, bb.length, 1);
+  const pa = Buffer.alloc(len);
+  const pb = Buffer.alloc(len);
+  ab.copy(pa);
+  bb.copy(pb);
+  const sameBytes = crypto.timingSafeEqual(pa, pb);
+  return sameBytes && ab.length === bb.length;
+}
+
+/** Only allow https, except for local development hosts. Keys must never travel in plain text. */
+export function assertSecureUrl(url: string, provider: string, allowInsecure = false): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`${provider}: invalid URL ${url}`);
+  }
+  const local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(parsed.hostname);
+  if (parsed.protocol !== 'https:' && !(local || allowInsecure)) {
+    throw new Error(`${provider}: refusing to send credentials to non-https URL ${parsed.origin}`);
+  }
 }
 
 /** Case-insensitive header lookup. */
@@ -52,6 +94,18 @@ export function unwrap<T = any>(res: any, key?: string): T {
   const data = res && typeof res === 'object' && 'data' in res ? res.data : res;
   if (key && data && typeof data === 'object' && key in data) return data[key];
   return data;
+}
+
+/**
+ * Merges provider-specific extras with the fields Finx validated. Validated fields that have a
+ * value always win; extras only fill gaps. Use this instead of spreading providerOptions last.
+ */
+export function withExtras<T extends Record<string, any>>(extras: Record<string, any> | undefined, core: T): T {
+  const out: Record<string, any> = { ...(extras ?? {}) };
+  for (const [k, v] of Object.entries(core)) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out as T;
 }
 
 export function nowIso(): string {

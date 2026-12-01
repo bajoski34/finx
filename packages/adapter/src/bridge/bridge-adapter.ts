@@ -47,8 +47,12 @@ export class BridgeAdapter extends BaseAdapter {
   readonly manifest = bridgeManifest;
   private readonly http: HttpClient;
 
-  constructor(private readonly config: BridgeConfig) {
+  // A JS private field, so the secret never shows up in console.log, util.inspect or JSON.stringify.
+  readonly #config: BridgeConfig;
+
+  constructor(config: BridgeConfig) {
     super();
+    this.#config = config;
     if (!config?.apiKey) throw new ConfigError('Bridge adapter requires `apiKey`', 'bridge');
     const env = config.environment ?? 'sandbox';
     if (!(env in BASE_URLS)) throw new ConfigError(`Unknown Bridge environment "${env}"`, 'bridge');
@@ -81,7 +85,8 @@ export class BridgeAdapter extends BaseAdapter {
         on_behalf_of: this.customerId(pi.customer?.id),
         client_reference_id: pi.reference,
         developer_fee: opts.developerFee,
-        source: { payment_rail: opts.sourceRail ?? 'ach_push', currency: pi.currency.toLowerCase(), ...opts.source },
+        // Extra source fields can't change the currency being charged.
+        source: { ...opts.source, payment_rail: opts.sourceRail ?? opts.source?.payment_rail ?? 'ach_push', currency: pi.currency.toLowerCase() },
         destination,
       },
     });
@@ -129,12 +134,13 @@ export class BridgeAdapter extends BaseAdapter {
 
     // Stablecoin amounts are always 2dp at Bridge; fiat follows the currency's exponent.
     const amount = minorToDecimalString(tx.amount, STABLECOINS.has(currency) ? 'USD' : tx.currency);
+    const reference = requireField(tx.reference, 'Bridge payouts need a `reference`. Reuse the same one when retrying so the money is never sent twice', ConfigError);
     const transfer = await this.http.post('/transfers', {
-      idempotencyKey: tx.reference ?? crypto.randomUUID(),
+      idempotencyKey: reference,
       body: {
         amount,
         on_behalf_of: this.customerId(opts.customerId),
-        client_reference_id: tx.reference,
+        client_reference_id: reference,
         developer_fee: opts.developerFee,
         source,
         destination,
@@ -193,7 +199,7 @@ export class BridgeAdapter extends BaseAdapter {
    * Bridge signs SHA-256(`<t>.<raw body>`) with RSA; Node's verify hashes again, so we pass the digest.
    */
   verifyWebhook(sigHeader: string, payload: string): boolean {
-    const publicKey = this.config.webhookPublicKey;
+    const publicKey = this.#config.webhookPublicKey;
     if (!publicKey) throw new ConfigError('Set webhookPublicKey to verify Bridge webhooks', 'bridge');
     const parts = Object.fromEntries(
       (sigHeader ?? '').split(',').map((p) => {
@@ -203,7 +209,7 @@ export class BridgeAdapter extends BaseAdapter {
     );
     const t = Number(parts.t);
     if (!parts.t || !parts.v0 || !Number.isFinite(t)) return false;
-    const tolerance = this.config.webhookToleranceMs ?? 10 * 60 * 1000;
+    const tolerance = this.#config.webhookToleranceMs ?? 10 * 60 * 1000;
     if (Math.abs(Date.now() - t) > tolerance) return false;
     try {
       const digest = crypto.createHash('sha256').update(`${parts.t}.${payload}`).digest();
@@ -252,7 +258,7 @@ export class BridgeAdapter extends BaseAdapter {
   }
 
   private customerId(explicit?: string): string {
-    return requireField(explicit ?? this.config.customerId, 'Bridge needs a customer id (pass one or set config.customerId)', ConfigError);
+    return requireField(explicit ?? this.#config.customerId, 'Bridge needs a customer id (pass one or set config.customerId)', ConfigError);
   }
 
   private toIntentRef(t: any): ProviderIntentRef {

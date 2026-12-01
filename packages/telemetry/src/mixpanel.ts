@@ -30,14 +30,9 @@ export class MixpanelProvider {
       return;
     }
 
-    // TODO: Send event to Mixpanel
-    console.log(`📈 Event tracked: ${event.event}`, {
-      userId: event.userId,
-      merchantId: event.merchantId,
-      orgId: event.orgId,
-      timestamp: event.timestamp,
-      properties: event.data
-    });
+    // TODO: Send event to Mixpanel. Only the event name is logged: user ids, merchant ids and
+    // event properties can contain personal or payment data and must not end up in logs.
+    console.log(`📈 Event tracked: ${event.event}`);
   }
 
   trackBusinessMetrics(metrics: Partial<BusinessMetrics>, tags: Record<string, string> = {}): void {
@@ -47,7 +42,7 @@ export class MixpanelProvider {
     }
 
     // TODO: Send business metrics to Mixpanel
-    console.log('📊 Business metrics tracked:', metrics, tags);
+    console.log('📊 Business metrics tracked:', Object.keys(metrics).join(', '), Object.keys(tags).length ? '(tagged)' : '');
   }
 
   setUserProfile(userId: string, properties: Record<string, any>): void {
@@ -56,8 +51,9 @@ export class MixpanelProvider {
       return;
     }
 
-    // TODO: Update user profile in Mixpanel
-    console.log(`👤 User profile updated: ${userId}`, properties);
+    // TODO: Update user profile in Mixpanel. Profile data is personal data, so it is never logged.
+    void userId;
+    console.log(`👤 User profile updated (${Object.keys(properties).length} properties)`);
   }
 
   alias(distinctId: string, alias: string): void {
@@ -67,6 +63,8 @@ export class MixpanelProvider {
     }
 
     // TODO: Create alias in Mixpanel
-    console.log(`🔗 User alias created: ${distinctId} -> ${alias}`);
+    void distinctId;
+    void alias;
+    console.log('🔗 User alias created');
   }
 }

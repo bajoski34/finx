@@ -14,7 +14,7 @@ import {
 import { BaseAdapter } from '../common/base-adapter';
 import { ConfigError, ProviderError } from '../common/errors';
 import { FetchLike, HttpClient } from '../common/http';
-import { decimalToMinor, header, minorToDecimalString, nowIso, requireField, timingSafeEqualStr } from '../common/utils';
+import { decimalToMinor, header, minorToDecimalString, nowIso, requireField, timingSafeEqualStr, withExtras } from '../common/utils';
 import { flutterwaveManifest } from './manifest';
 
 export interface FlutterwaveConfig {
@@ -42,8 +42,12 @@ export class FlutterwaveAdapter extends BaseAdapter {
   readonly manifest = flutterwaveManifest;
   private readonly http: HttpClient;
 
-  constructor(private readonly config: FlutterwaveConfig) {
+  // A JS private field, so the secret never shows up in console.log, util.inspect or JSON.stringify.
+  readonly #config: FlutterwaveConfig;
+
+  constructor(config: FlutterwaveConfig) {
     super();
+    this.#config = config;
     if (!config?.secretKey) throw new ConfigError('Flutterwave adapter requires `secretKey`', 'flutterwave');
     this.http = new HttpClient({
       provider: 'flutterwave',
@@ -56,7 +60,7 @@ export class FlutterwaveAdapter extends BaseAdapter {
 
   /** True when configured with a test secret key. */
   get isTestMode(): boolean {
-    return this.config.secretKey.startsWith('FLWSECK_TEST');
+    return this.#config.secretKey.startsWith('FLWSECK_TEST');
   }
 
   health() {
@@ -72,7 +76,7 @@ export class FlutterwaveAdapter extends BaseAdapter {
           tx_ref: txRef,
           amount: minorToDecimalString(pi.amount, pi.currency),
           currency: pi.currency.toUpperCase(),
-          redirect_url: requireField(opts.redirectUrl ?? this.config.redirectUrl, 'Flutterwave checkout needs a redirect URL (providerOptions.redirectUrl or config.redirectUrl)', ConfigError),
+          redirect_url: requireField(opts.redirectUrl ?? this.#config.redirectUrl, 'Flutterwave checkout needs a redirect URL (providerOptions.redirectUrl or config.redirectUrl)', ConfigError),
           payment_options: opts.paymentOptions,
           customer: {
             email: requireField(pi.customer?.email, 'Flutterwave checkout needs customer.email', ConfigError),
@@ -147,15 +151,17 @@ export class FlutterwaveAdapter extends BaseAdapter {
    * Sends a transfer. For banks set `beneficiary.bank.bankCode` (e.g. "044") and `accountNumber`;
    * for mobile money use the wallet code (e.g. "MPS") and the phone number. Anything else
    * Flutterwave needs for a corridor (e.g. `meta` for USD/GBP/EUR) goes in `providerOptions.transfer`.
-   * `reference` is Flutterwave's duplicate guard, so reuse it when retrying.
+   * `reference` is required and is Flutterwave's duplicate guard, so reuse it when retrying.
    */
   async createPayout(tx: PayoutRequest): Promise<PayoutRef> {
     const opts = tx.providerOptions ?? {};
-    const reference = tx.reference ?? `finx-${crypto.randomUUID()}`;
+    const reference = requireField(tx.reference, 'Flutterwave payouts need a `reference`. Reuse the same one when retrying so the money is never sent twice', ConfigError);
     const bank = tx.beneficiary?.bank;
     const res = await this.call(() =>
       this.http.post('/transfers', {
-        body: {
+        // providerOptions.transfer can add corridor fields but never replace the amount,
+        // destination or reference checked here.
+        body: withExtras(opts.transfer, {
           account_bank: requireField(bank?.bankCode, 'Flutterwave payouts need beneficiary.bank.bankCode', ConfigError),
           account_number: requireField(bank?.accountNumber, 'Flutterwave payouts need beneficiary.bank.accountNumber', ConfigError),
           amount: Number(minorToDecimalString(tx.amount, tx.currency)),
@@ -166,8 +172,7 @@ export class FlutterwaveAdapter extends BaseAdapter {
           beneficiary_name: tx.beneficiary?.name,
           callback_url: opts.callbackUrl,
           meta: opts.meta,
-          ...opts.transfer,
-        },
+        }),
       }),
     );
     return this.toPayoutRef(res.data ?? {}, reference, res);
@@ -229,7 +234,7 @@ export class FlutterwaveAdapter extends BaseAdapter {
    * with the same secret; that is accepted too. Both checks need the secret, so neither can be forged.
    */
   verifyWebhook(sigHeader: string, payload: string, headers?: WebhookHeaders): boolean {
-    const secret = this.config.webhookSecretHash;
+    const secret = this.#config.webhookSecretHash;
     if (!secret) throw new ConfigError('Set webhookSecretHash to verify Flutterwave webhooks', 'flutterwave');
 
     const hash = sigHeader || header(headers, 'verif-hash');
