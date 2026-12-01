@@ -120,7 +120,7 @@ import { createClient } from 'tigerbeetle-node'; // 0.18 or later
 import { TigerBeetleLedgerStore } from '@finxjs/ledger';
 
 const store = new TigerBeetleLedgerStore({
-  client: createClient({ cluster_id: 0n, replica_addresses: [process.env.TB_ADDRESS ?? '127.0.0.1:3000'] }),
+  client: createClient({ cluster_id: 0n, replica_addresses: process.env.TB_ADDRESS ?? '127.0.0.1:3000' }), // comma-separated string,
   currencies: { USDC: 100001, USDT: 100002 }, // ISO 4217 currencies are mapped already (NGN → 566, ...)
   metadata: yourDurableMetadataStore,           // see below
 });

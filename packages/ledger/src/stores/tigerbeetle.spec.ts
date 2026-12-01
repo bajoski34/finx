@@ -22,7 +22,7 @@ ledgerConformance('tigerbeetle (fake cluster)', {
 const address = process.env['FINX_TEST_TB_ADDRESS'];
 if (address) {
   const { createClient } = require('tigerbeetle-node');
-  const client = createClient({ cluster_id: 0n, replica_addresses: [address] });
+  const client = createClient({ cluster_id: 0n, replica_addresses: address });
   const run = `${process.pid}-${Date.now().toString(36)}`;
   let n = 0;
   afterAll(() => client.destroy());
