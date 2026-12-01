@@ -1,0 +1,41 @@
+{
+  "name": "@finxjs/pricing",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Fees, markup and quotes for Finx: fixed, percentage and tiered fees with caps, exact rounding and revenue splits, FX markup, and signed quotes that expire.",
+  "keywords": [
+    "pricing",
+    "fees",
+    "markup",
+    "fx",
+    "quotes",
+    "payments",
+    "fintech",
+    "revenue-share"
+  ],
+  "license": "ISC",
+  "author": "Abraham Olaobaju",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/pricing"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {},
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

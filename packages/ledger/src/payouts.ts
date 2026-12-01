@@ -24,8 +24,10 @@ export interface ReservePayoutInput {
   fromAccountId: string;
   amount: Amount;
   currency: string;
-  /** Your fee, taken from the same account. */
+  /** Your fee, taken from the same account and credited to `feeAccount`. */
   fee?: Amount;
+  /** Fee legs to other accounts, e.g. a split between you and a partner (from @finxjs/pricing). */
+  fees?: Array<{ accountId: string; amount: Amount }>;
   metadata?: Record<string, unknown>;
 }
 
@@ -61,6 +63,9 @@ export class PayoutLedger {
     if (input.fee !== undefined && BigInt(input.fee) > 0n) {
       if (!this.options.feeAccount) throw new LedgerError('invalid_input', 'set feeAccount to charge payout fees', input.reference);
       legs.push({ debit: input.fromAccountId, credit: this.options.feeAccount(currency), amount: input.fee, code: 2 });
+    }
+    for (const f of input.fees ?? []) {
+      if (BigInt(f.amount) > 0n) legs.push({ debit: input.fromAccountId, credit: f.accountId, amount: f.amount, code: 2 });
     }
     await this.ledger.reserve({ id: entryId(input.reference), legs, metadata: { reference: input.reference, ...input.metadata } });
   }

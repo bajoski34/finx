@@ -127,6 +127,21 @@ await payouts.settle(flw.mapWebhook(event));                          // posts, 
 
 Storage is pluggable: in-memory, Postgres (row locks, retries) or TigerBeetle. Every driver passes the same conformance suite, which CI runs against real Postgres and TigerBeetle. See [packages/ledger](packages/ledger/README.md).
 
+### Price it: fees, markup and signed quotes
+
+`@finxjs/pricing` turns versioned price plans into exact quotes. It handles fixed, percentage and tiered fees with caps, fees paid by the sender or the recipient, revenue splits that add up to the kobo, and FX markup with the margin reported separately. Each quote is signed, so it can't be altered and expires on time.
+
+```ts
+import { Pricing, signQuote, verifyQuote, payoutReservation } from '@finxjs/pricing';
+
+const quote = pricing.quote({ kind: 'payout', amount: 10_000_000, currency: 'NGN', rail: 'instant' });
+const token = signQuote(quote, secret);                     // show the customer, send the token
+const confirmed = verifyQuote(token, secret);               // on confirm: untouched and unexpired
+await payouts.reserve(payoutReservation(confirmed, { reference: 'inv-42', fromAccountId: 'wallet:ada', feeAccount }));
+```
+
+See [packages/pricing](packages/pricing/README.md).
+
 Or from the terminal:
 
 ```bash
@@ -171,6 +186,9 @@ flowchart TB
         payoutl --> ledger --> stores
     end
 
+    pricing["@finxjs/pricing<br/>plans, fees, FX, signed quotes"]
+    pricing -.->|payoutReservation| payoutl
+
     core["@finxjs/core-domain<br/>RailAdapter contract, types"]
     idem["Idempotency<br/>in-memory, single instance"]
     tele["Telemetry<br/>logging stubs"]
@@ -183,12 +201,13 @@ flowchart TB
     gateway -.-> tele
     cli --> registry
     gateway -.-> payoutl
+    gateway -.-> pricing
     adapters -.->|implements| core
     common --> providers
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores built
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing built
     class gateway,jeeves,tele stub
 ```
 
@@ -209,6 +228,7 @@ packages/
   telemetry/       OpenTelemetry + Mixpanel
   contracts/       OpenAPI + event schemas
   ledger/          @finxjs/ledger: double-entry, two-phase, memory/Postgres/TigerBeetle
+  pricing/         @finxjs/pricing: plans, fees, FX markup, signed quotes
   orchestration/ storage/ plugins/   (roadmap)
 ```
 
@@ -256,7 +276,7 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] npm release pipeline for `@finxjs/core-domain` and `@finxjs/adapters`
 - [ ] Publish the `finx` CLI to npm
 - [x] Double-entry ledger with Postgres and TigerBeetle drivers
-- [ ] Pricing: fees, FX markup and quotes posted atomically to the ledger
+- [x] Pricing: fees, FX markup and signed quotes, held atomically in the ledger
 - [ ] Webhook inbox with deduplication, and shared storage
 - [ ] Routing and failover between providers, sagas for multi-step flows
 - [ ] Python and PHP clients for the API gateway
