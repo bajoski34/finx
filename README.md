@@ -121,7 +121,56 @@ Per-provider setup, required config and quirks are in **[docs/providers.md](docs
 
 ---
 
-## How it fits together
+## Architecture
+
+```mermaid
+flowchart TB
+    app["Your app<br/>merchant or platform"]
+    hooks["Provider webhooks<br/>signed callbacks"]
+
+    subgraph apps["apps/"]
+        gateway["API gateway<br/>Fastify, routes are TODO"]
+        cli["finx CLI<br/>adapter list and info"]
+    end
+
+    subgraph adapters["@finxjs/adapters"]
+        registry["Registry<br/>createAdapter, findAdapters"]
+        common["Common toolkit<br/>HttpClient, errors, money"]
+        flw["Flutterwave<br/>beta"]
+        bridge["Bridge<br/>beta"]
+        nuvion["Nuvion<br/>beta"]
+        sokin["Sokin<br/>preview"]
+        jeeves["Jeeves<br/>placeholder"]
+        sandbox["Sandbox<br/>mock, dev only"]
+        registry --> flw & bridge & nuvion & sokin & jeeves & sandbox
+        flw & bridge & nuvion & sokin -.-> common
+    end
+
+    core["@finxjs/core-domain<br/>RailAdapter contract, types"]
+    idem["Idempotency<br/>in-memory, single instance"]
+    tele["Telemetry<br/>logging stubs"]
+    providers["Payment provider APIs<br/>HTTPS only"]
+
+    app --> gateway
+    hooks --> gateway
+    gateway --> registry
+    gateway -.-> idem
+    gateway -.-> tele
+    cli --> registry
+    adapters -.->|implements| core
+    common --> providers
+
+    classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
+    classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem built
+    class gateway,jeeves,tele stub
+```
+
+Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are dependencies that are planned but not wired yet (the gateway does not call adapters or the idempotency service yet).
+
+**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint, where `verifyWebhook` checks the signature against the raw body and `mapWebhook` turns the payload into a Finx event such as `events.payout.completed`.
+
+### Repository layout
 
 ```
 apps/
@@ -151,6 +200,16 @@ interface RailAdapter {
 Errors are typed: `ConfigError` (fix your setup), `NotSupportedError` (this provider can't do that), and `ProviderError` (the provider said no, with `status`, `body` and `retryable`). GETs and idempotent POSTs are retried with backoff on 429/5xx; non-idempotent requests never are.
 
 ---
+
+## Using Finx safely
+
+Finx moves money, so a few rules are enforced in code and a few are up to you. The full list is in [SECURITY.md](SECURITY.md#using-finx-safely).
+
+- **Every payout needs a `reference`.** Retrying with the same reference is what stops a timeout turning into a double payment.
+- **Verify every webhook** with `verifyWebhook` on the raw body, then record the event id so each event is handled once.
+- **Confirm before giving value.** Re-check status with the provider (for Flutterwave, `confirmPaymentIntent` with the expected amount) instead of trusting a webhook body alone.
+- **`providerOptions` is for your code, not your users.** Never pass request input straight into it.
+- **Keep the sandbox out of production.** It accepts every webhook and refuses to start when `NODE_ENV=production`.
 
 ## Contributing
 

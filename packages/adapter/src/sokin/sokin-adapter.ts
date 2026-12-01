@@ -1,9 +1,8 @@
-import * as crypto from 'node:crypto';
 import { CoreEvent, PayoutRef, PayoutRequest, PayoutStatus, WebhookHeaders } from '@finxjs/core-domain';
 import { BaseAdapter } from '../common/base-adapter';
 import { ConfigError, ProviderError } from '../common/errors';
 import { FetchLike, HttpClient } from '../common/http';
-import { header, minorToDecimalString, requireField, timingSafeEqualStr, unwrap } from '../common/utils';
+import { assertSecureUrl, header, minorToDecimalString, requireField, timingSafeEqualStr, unwrap } from '../common/utils';
 import { sokinManifest } from './manifest';
 
 export interface SokinConfig {
@@ -39,10 +38,14 @@ export class SokinAdapter extends BaseAdapter {
   private readonly http: HttpClient;
   private readonly fetchImpl: FetchLike;
   private readonly authUrl: string;
-  private token?: { value: string; expiresAt: number };
+  #token?: { value: string; expiresAt: number };
 
-  constructor(private readonly config: SokinConfig) {
+  // A JS private field, so the secret never shows up in console.log, util.inspect or JSON.stringify.
+  readonly #config: SokinConfig;
+
+  constructor(config: SokinConfig) {
     super();
+    this.#config = config;
     if (!config?.clientId || !config?.clientSecret) {
       throw new ConfigError('Sokin adapter requires `clientId` and `clientSecret`', 'sokin');
     }
@@ -51,6 +54,7 @@ export class SokinAdapter extends BaseAdapter {
       throw new ConfigError('Sokin production needs `baseUrl` and `authUrl` from your Sokin account manager', 'sokin');
     }
     this.authUrl = config.authUrl ?? UAT.authUrl;
+    assertSecureUrl(this.authUrl, 'sokin');
     this.fetchImpl = config.fetch ?? (globalThis as any).fetch;
     this.http = new HttpClient({
       provider: 'sokin',
@@ -65,14 +69,14 @@ export class SokinAdapter extends BaseAdapter {
   /** Fetching a token proves both the auth host and your credentials work. */
   health() {
     return this.timeHealth(() => {
-      this.token = undefined;
+      this.#token = undefined;
       return this.accessToken();
     });
   }
 
   async createPayout(tx: PayoutRequest): Promise<PayoutRef> {
     const opts = tx.providerOptions ?? {};
-    const reference = tx.reference ?? crypto.randomUUID();
+    const reference = requireField(tx.reference, 'Sokin payouts need a `reference`. Reuse the same one when retrying so the money is never sent twice', ConfigError);
     const res = await this.http.post('/instruction-requests/payment', {
       body: {
         corporateCurrencyAccount: requireField(tx.sourceAccountId, 'Sokin payouts need sourceAccountId (corporate currency account reference)', ConfigError),
@@ -113,7 +117,7 @@ export class SokinAdapter extends BaseAdapter {
    * `x-api-key` header. Pass that header value as `sigHeader` (or pass all headers).
    */
   verifyWebhook(sigHeader: string, _payload: string, headers?: WebhookHeaders): boolean {
-    const key = this.config.webhookAuthKey;
+    const key = this.#config.webhookAuthKey;
     if (!key) throw new ConfigError('Set webhookAuthKey to verify Sokin webhooks', 'sokin');
     const received = sigHeader || header(headers, 'x-api-key');
     return Boolean(received) && timingSafeEqualStr(key, received!);
@@ -141,15 +145,15 @@ export class SokinAdapter extends BaseAdapter {
   }
 
   private async accessToken(): Promise<string> {
-    if (this.token && this.token.expiresAt > Date.now() + 30_000) return this.token.value;
+    if (this.#token && this.#token.expiresAt > Date.now() + 30_000) return this.#token.value;
     if (!this.fetchImpl) throw new Error('No fetch implementation found. Use Node 18+ or pass `fetch`.');
     const res = await this.fetchImpl(this.authUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-        audience: this.config.audience,
+        client_id: this.#config.clientId,
+        client_secret: this.#config.clientSecret,
+        audience: this.#config.audience,
         grant_type: 'client_credentials',
       }),
     });
@@ -164,8 +168,8 @@ export class SokinAdapter extends BaseAdapter {
       throw new ProviderError('sokin', res.status, body, `Sokin token request failed with HTTP ${res.status}`);
     }
     const ttlSeconds = Number(body.expires_in) || 3600;
-    this.token = { value: body.access_token, expiresAt: Date.now() + ttlSeconds * 1000 };
-    return this.token.value;
+    this.#token = { value: body.access_token, expiresAt: Date.now() + ttlSeconds * 1000 };
+    return this.#token.value;
   }
 }
 

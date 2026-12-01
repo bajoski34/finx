@@ -24,6 +24,7 @@ export const nuvionManifest: AdapterManifest = {
       entityId: { type: 'string', description: 'Default entity payouts and accounts belong to' },
       accountId: { type: 'string', description: 'Default source account for payouts and account details' },
       webhookSecret: { type: 'string', description: 'Endpoint secret, including the nv_wsk_ prefix' },
+      webhookToleranceMs: { type: 'number', default: 300000, description: 'Reject webhooks older than this' },
     },
   },
 };

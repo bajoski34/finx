@@ -1,7 +1,7 @@
 import * as crypto from 'node:crypto';
 import { NuvionAdapter, mapNuvionStatus } from './nuvion-adapter';
 import { mockFetch } from '../testing/mock-fetch';
-import { ConfigError, NotSupportedError } from '../common/errors';
+import { NotSupportedError } from '../common/errors';
 
 describe('NuvionAdapter', () => {
   it('runs the counterparty -> payment details -> transfer flow', async () => {
@@ -54,6 +54,7 @@ describe('NuvionAdapter', () => {
     const payout = await nuvion.createPayout({
       amount: 500,
       currency: 'USD',
+      reference: 'r-500',
       sourceAccountId: 'acc_2',
       beneficiary: { id: 'cp_9' },
       providerOptions: { paymentDetailId: 'pd_9' },
@@ -64,7 +65,34 @@ describe('NuvionAdapter', () => {
 
   it('needs a source account', async () => {
     const nuvion = new NuvionAdapter({ apiKey: 'k', fetch: mockFetch([]).fetch });
-    await expect(nuvion.createPayout({ amount: 1, currency: 'GBP' })).rejects.toBeInstanceOf(ConfigError);
+    await expect(nuvion.createPayout({ amount: 1, currency: 'GBP', reference: 'r' })).rejects.toThrow(/sourceAccountId/);
+  });
+
+  it('needs a reference', async () => {
+    const nuvion = new NuvionAdapter({ apiKey: 'k', accountId: 'a', fetch: mockFetch([]).fetch });
+    await expect(nuvion.createPayout({ amount: 1, currency: 'GBP', beneficiary: { id: 'cp' } })).rejects.toThrow(/reference/);
+  });
+
+  it('does not let providerOptions replace the checked bank details', async () => {
+    const { fetch, calls } = mockFetch([
+      ['POST /payment-details', { body: { data: { id: 'pd' } } }],
+      ['POST /transfers', { body: { data: { id: 't', status: 'pending' } } }],
+    ]);
+    const nuvion = new NuvionAdapter({ apiKey: 'k', accountId: 'a', fetch });
+    await nuvion.createPayout({
+      amount: 100,
+      currency: 'GBP',
+      reference: 'r',
+      beneficiary: { id: 'cp', name: 'Ada', bank: { sortCode: '040004', accountNumber: '12345678' } },
+      providerOptions: { paymentDetails: { account_number: '99999999', intermediary_bank: 'X' } },
+    });
+    expect(calls[0].body).toMatchObject({ account_number: '12345678', intermediary_bank: 'X' });
+  });
+
+  it('never exposes the api key or webhook secret when logged', () => {
+    const nuvion = new NuvionAdapter({ apiKey: 'nv_sk_TOPSECRET', webhookSecret: 'nv_wsk_TOPSECRET' });
+    expect(require('node:util').inspect(nuvion, { depth: 10, showHidden: true })).not.toContain('TOPSECRET');
+    expect(JSON.stringify(nuvion)).not.toContain('TOPSECRET');
   });
 
   it('issues account details as a virtual account', async () => {
@@ -85,7 +113,7 @@ describe('NuvionAdapter', () => {
   describe('webhooks', () => {
     const secret = 'nv_wsk_test';
     const payload = JSON.stringify({ event: 'outflows.completed', data: { id: 'tr_1', amount: 100, currency: 'GBP', unique_reference: 'r1' } });
-    const timestamp = '2026-12-01T10:00:00.123Z';
+    const timestamp = new Date().toISOString();
     const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
     const headers = { 'X-Nuvion-Event-Timestamp': timestamp, 'x-nuvion-event-signature': signature };
 
@@ -94,7 +122,15 @@ describe('NuvionAdapter', () => {
       expect(nuvion.verifyWebhook(signature, payload, headers)).toBe(true);
       expect(nuvion.verifyWebhook('', payload, headers)).toBe(true);
       expect(nuvion.verifyWebhook(signature, payload.replace('100', '999'), headers)).toBe(false);
-      expect(nuvion.verifyWebhook(signature, payload, { 'x-nuvion-event-timestamp': '2026-12-01T10:00:00.124Z' })).toBe(false);
+      expect(nuvion.verifyWebhook(signature, payload, { 'x-nuvion-event-timestamp': new Date(Date.parse(timestamp) + 1).toISOString() })).toBe(false);
+    });
+
+    it('rejects a correctly signed but stale webhook (replay)', () => {
+      const nuvion = new NuvionAdapter({ apiKey: 'k', webhookSecret: secret });
+      const old = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+      const sig = crypto.createHmac('sha256', secret).update(`${old}.${payload}`).digest('hex');
+      expect(nuvion.verifyWebhook(sig, payload, { 'x-nuvion-event-timestamp': old })).toBe(false);
+      expect(nuvion.verifyWebhook(sig, payload, { 'x-nuvion-event-timestamp': 'not-a-date' })).toBe(false);
     });
 
     it('maps inflows and outflows', () => {

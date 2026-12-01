@@ -104,6 +104,34 @@ describe('FlutterwaveAdapter', () => {
     });
   });
 
+  it('needs a reference for payouts', async () => {
+    const { fetch, calls } = mockFetch([]);
+    const flw = new FlutterwaveAdapter({ secretKey: KEY, fetch });
+    await expect(
+      flw.createPayout({ amount: 100, currency: 'NGN', beneficiary: { bank: { bankCode: '044', accountNumber: '0690000040' } } }),
+    ).rejects.toThrow(/reference/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('does not let providerOptions.transfer change amount, destination or reference', async () => {
+    const { fetch, calls } = mockFetch([['POST /transfers', { body: { status: 'success', data: { id: 1, status: 'NEW' } } }]]);
+    const flw = new FlutterwaveAdapter({ secretKey: KEY, fetch });
+    await flw.createPayout({
+      amount: 10000,
+      currency: 'NGN',
+      reference: 'safe-ref',
+      beneficiary: { bank: { bankCode: '044', accountNumber: '0690000040' } },
+      providerOptions: { transfer: { amount: 999999, account_number: '0000000000', reference: 'evil', beneficiary_name: 'Ok' } },
+    });
+    expect(calls[0].body).toMatchObject({ amount: 100, account_number: '0690000040', reference: 'safe-ref', beneficiary_name: 'Ok' });
+  });
+
+  it('never exposes the secret key or hash when logged', () => {
+    const flw = new FlutterwaveAdapter({ secretKey: 'FLWSECK-TOPSECRET', webhookSecretHash: 'TOPSECRET2' });
+    const dump = require('node:util').inspect(flw, { depth: 10, showHidden: true }) + JSON.stringify(flw);
+    expect(dump).not.toContain('TOPSECRET');
+  });
+
   it('treats a 200 with status "error" as a provider error', async () => {
     const { fetch } = mockFetch([['GET /transfers/1', { body: { status: 'error', message: 'Transfer not found', data: null } }]]);
     const flw = new FlutterwaveAdapter({ secretKey: KEY, fetch });

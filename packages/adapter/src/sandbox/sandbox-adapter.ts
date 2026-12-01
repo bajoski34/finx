@@ -15,8 +15,19 @@ import {
  * Sandbox rail adapter for testing and development
  * Provides mock implementations of all payment rails
  */
+export interface SandboxConfig {
+  /** The sandbox accepts every webhook as genuine, so it refuses to start in production unless you opt in. */
+  allowInProduction?: boolean;
+}
+
 export class SandboxAdapter implements RailAdapter {
   key = 'sandbox';
+
+  constructor(config: SandboxConfig = {}) {
+    if (process.env['NODE_ENV'] === 'production' && !config.allowInProduction) {
+      throw new Error('The sandbox adapter accepts unsigned webhooks and must not run in production (NODE_ENV=production).');
+    }
+  }
 
   private mockDelay = 5000; // 5 second delay to simulate API calls.
 
@@ -116,7 +127,7 @@ export class SandboxAdapter implements RailAdapter {
   }
 
   verifyWebhook(_sigHeader: string, _payload: string): boolean {
-    // In sandbox mode, all webhooks are considered valid
+    // Sandbox only: every webhook is treated as valid. The constructor blocks production use.
     return true;
   }
 

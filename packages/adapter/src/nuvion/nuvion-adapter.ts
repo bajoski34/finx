@@ -12,7 +12,7 @@ import {
 import { BaseAdapter } from '../common/base-adapter';
 import { ConfigError } from '../common/errors';
 import { FetchLike, HttpClient } from '../common/http';
-import { header, nowIso, requireField, timingSafeEqualStr, unwrap } from '../common/utils';
+import { header, nowIso, requireField, timingSafeEqualStr, unwrap, withExtras } from '../common/utils';
 import { nuvionManifest } from './manifest';
 
 export interface NuvionConfig {
@@ -21,6 +21,8 @@ export interface NuvionConfig {
   entityId?: string;
   accountId?: string;
   webhookSecret?: string;
+  /** Reject webhooks whose timestamp is further than this from now. Default 5 minutes. */
+  webhookToleranceMs?: number;
   fetch?: FetchLike;
   timeoutMs?: number;
 }
@@ -39,8 +41,12 @@ export class NuvionAdapter extends BaseAdapter {
   readonly manifest = nuvionManifest;
   private readonly http: HttpClient;
 
-  constructor(private readonly config: NuvionConfig) {
+  // A JS private field, so the secret never shows up in console.log, util.inspect or JSON.stringify.
+  readonly #config: NuvionConfig;
+
+  constructor(config: NuvionConfig) {
     super();
+    this.#config = config;
     if (!config?.apiKey) throw new ConfigError('Nuvion adapter requires `apiKey`', 'nuvion');
     this.http = new HttpClient({
       provider: 'nuvion',
@@ -61,10 +67,10 @@ export class NuvionAdapter extends BaseAdapter {
 
   async createPayout(tx: PayoutRequest): Promise<PayoutRef> {
     const opts = tx.providerOptions ?? {};
-    const entityId = opts.entityId ?? this.config.entityId;
-    const accountId = requireField(tx.sourceAccountId ?? this.config.accountId, 'Nuvion payouts need sourceAccountId or config.accountId', ConfigError);
+    const entityId = opts.entityId ?? this.#config.entityId;
+    const accountId = requireField(tx.sourceAccountId ?? this.#config.accountId, 'Nuvion payouts need sourceAccountId or config.accountId', ConfigError);
     // Nuvion treats unique_reference as the duplicate guard, so it doubles as our idempotency key.
-    const reference = tx.reference ?? crypto.randomUUID();
+    const reference = requireField(tx.reference, 'Nuvion payouts need a `reference`. Reuse the same one when retrying so the money is never sent twice', ConfigError);
     const paymentType: string = opts.paymentType ?? (tx.beneficiary?.wallet ? 'stablecoin-transfer' : 'bank-transfer');
 
     let counterpartyId = tx.beneficiary?.id;
@@ -119,7 +125,7 @@ export class NuvionAdapter extends BaseAdapter {
    */
   async createVA(req: VARequest): Promise<VARef> {
     const opts = req.providerOptions ?? {};
-    const accountId = requireField(opts.accountId ?? this.config.accountId, 'Nuvion account details need providerOptions.accountId or config.accountId', ConfigError);
+    const accountId = requireField(opts.accountId ?? this.#config.accountId, 'Nuvion account details need providerOptions.accountId or config.accountId', ConfigError);
     const ad = unwrap(await this.http.post('/account-details', { body: { account_id: accountId, chain: opts.chain } }), 'account_details');
     const details = ad.details ?? ad;
     return {
@@ -147,11 +153,15 @@ export class NuvionAdapter extends BaseAdapter {
    * Pass all headers as the third argument so the timestamp can be read.
    */
   verifyWebhook(sigHeader: string, payload: string, headers?: WebhookHeaders): boolean {
-    const secret = this.config.webhookSecret;
+    const secret = this.#config.webhookSecret;
     if (!secret) throw new ConfigError('Set webhookSecret to verify Nuvion webhooks', 'nuvion');
     const signature = sigHeader || header(headers, 'x-nuvion-event-signature');
     const timestamp = header(headers, 'x-nuvion-event-timestamp');
     if (!signature || !timestamp) return false;
+    // The timestamp is signed, so checking its age stops old webhooks being replayed.
+    const sentAt = Date.parse(timestamp);
+    const tolerance = this.#config.webhookToleranceMs ?? 5 * 60 * 1000;
+    if (!Number.isFinite(sentAt) || Math.abs(Date.now() - sentAt) > tolerance) return false;
     const expected = crypto.createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
     return timingSafeEqualStr(expected, signature.trim().toLowerCase());
   }
@@ -246,7 +256,8 @@ function paymentDetailsBody(
   entityId: string | undefined,
   opts: Record<string, any>,
 ) {
-  return {
+  // Extra fields can add to the details but never replace the ones below.
+  return withExtras(opts.paymentDetails, {
     payment_method: paymentType,
     currency: currency.toUpperCase(),
     account_holder_name: requireField(b.name, 'Nuvion payment details need beneficiary.name', ConfigError),
@@ -264,6 +275,5 @@ function paymentDetailsBody(
     bank_name: b.bank?.bankName,
     blockchain_network: b.wallet?.network,
     wallet_address: b.wallet?.address,
-    ...opts.paymentDetails,
-  };
+  });
 }

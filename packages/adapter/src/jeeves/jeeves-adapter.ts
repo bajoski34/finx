@@ -19,8 +19,16 @@ const HINT = 'Jeeves does not publish a developer API yet. If you have partner A
 export class JeevesAdapter extends BaseAdapter {
   readonly manifest = jeevesManifest;
 
-  constructor(protected readonly config: JeevesConfig = {}) {
+  readonly #config: JeevesConfig;
+
+  constructor(config: JeevesConfig = {}) {
     super();
+    this.#config = config;
+  }
+
+  /** True once partner credentials are configured (reserved for when Jeeves opens API access). */
+  get hasCredentials(): boolean {
+    return Boolean(this.#config.apiKey);
   }
 
   async health(): Promise<{ status: 'up' | 'down'; latencyMs: number }> {

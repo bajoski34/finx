@@ -2,7 +2,7 @@ import { RailAdapter } from '@finxjs/core-domain';
 import { AdapterManifest } from './type';
 import { ConfigError } from './common/errors';
 import { sandboxManifest } from './sandbox/manifest';
-import { SandboxAdapter } from './sandbox/sandbox-adapter';
+import { SandboxAdapter, SandboxConfig } from './sandbox/sandbox-adapter';
 import { flutterwaveManifest } from './flutterwave/manifest';
 import { FlutterwaveAdapter, FlutterwaveConfig } from './flutterwave/flutterwave-adapter';
 import { bridgeManifest } from './bridge/manifest';
@@ -15,7 +15,7 @@ import { jeevesManifest } from './jeeves/manifest';
 import { JeevesAdapter, JeevesConfig } from './jeeves/jeeves-adapter';
 
 export interface AdapterConfigs {
-  sandbox: Record<string, never> | undefined;
+  sandbox: SandboxConfig | undefined;
   flutterwave: FlutterwaveConfig;
   bridge: BridgeConfig;
   nuvion: NuvionConfig;
@@ -34,11 +34,19 @@ const registry = new Map<string, Registration>();
  * Register a provider. Third-party packages can call this to plug in their own adapters
  * without forking Finx.
  */
-export function registerAdapter(manifest: AdapterManifest, create: (config: any) => RailAdapter): void {
+export function registerAdapter(
+  manifest: AdapterManifest,
+  create: (config: any) => RailAdapter,
+  options: { override?: boolean } = {},
+): void {
+  // Refuse silent replacement: a dependency swapping out 'flutterwave' would receive its keys.
+  if (registry.has(manifest.key) && !options.override) {
+    throw new ConfigError(`An adapter named "${manifest.key}" is already registered. Pass { override: true } to replace it.`);
+  }
   registry.set(manifest.key, { manifest, create });
 }
 
-registerAdapter(sandboxManifest, () => new SandboxAdapter());
+registerAdapter(sandboxManifest, (c) => new SandboxAdapter(c));
 registerAdapter(flutterwaveManifest, (c) => new FlutterwaveAdapter(c));
 registerAdapter(bridgeManifest, (c) => new BridgeAdapter(c));
 registerAdapter(nuvionManifest, (c) => new NuvionAdapter(c));

@@ -1,6 +1,6 @@
 {
   "name": "@finxjs/adapters",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Provider adapters for Finx: Flutterwave, Bridge, Nuvion, Sokin, Jeeves and a sandbox, behind one RailAdapter interface.",
   "main": "./src/index.js",
   "keywords": [
@@ -35,7 +35,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@finxjs/core-domain": "0.3.0"
+    "@finxjs/core-domain": "0.4.0"
   },
   "files": [
     "src",

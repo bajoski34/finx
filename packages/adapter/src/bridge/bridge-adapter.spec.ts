@@ -49,6 +49,7 @@ describe('BridgeAdapter', () => {
     const payout = await bridge.createPayout({
       amount: 1000,
       currency: 'USDC',
+      reference: 'ref-2',
       sourceAccountId: 'w',
       beneficiary: { wallet: { address: '0xabc', network: 'base' } },
     });
@@ -101,6 +102,19 @@ describe('BridgeAdapter', () => {
     const bridge = new BridgeAdapter({ apiKey: 'k', fetch });
     await expect(bridge.getPayout('x')).rejects.toMatchObject({ status: 400, message: expect.stringContaining('bad id') });
     await expect(bridge.getPayout('x')).rejects.toBeInstanceOf(ProviderError);
+  });
+
+  it('refuses a payout without a reference, so a retry can never pay twice', async () => {
+    const { fetch, calls } = mockFetch([]);
+    const bridge = new BridgeAdapter({ apiKey: 'k', customerId: 'cus_1', fetch });
+    await expect(bridge.createPayout({ amount: 100, currency: 'USD', sourceAccountId: 'w', beneficiary: { id: 'ea' } })).rejects.toBeInstanceOf(ConfigError);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('never exposes the api key when logged or serialised', () => {
+    const bridge = new BridgeAdapter({ apiKey: 'sk_live_TOPSECRET', webhookPublicKey: publicPem });
+    expect(require('node:util').inspect(bridge, { depth: 10, showHidden: true })).not.toContain('TOPSECRET');
+    expect(JSON.stringify(bridge)).not.toContain('TOPSECRET');
   });
 
   it('does not support refunds', async () => {

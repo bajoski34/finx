@@ -9,6 +9,14 @@ const adapter = createAdapter('<key>', config);
 
 Amounts you pass to Finx are always **integers in minor units** (pence, cents, kobo). Adapters convert to whatever the provider expects. Anything Finx does not model yet can be sent with `providerOptions` and read back from `raw` on every result.
 
+Rules that apply to every adapter:
+
+- **`createPayout` requires `reference`.** It is sent as the provider's idempotency key or duplicate guard. If a payout times out or the outcome is unknown, retry with the **same** reference, then look the payout up; only use a new reference after the provider has confirmed the payout failed.
+- **`providerOptions` can add fields but never replace the ones Finx validated** (amount, currency, destination, reference). Treat it as trusted, server-side configuration and never fill it from user input.
+- **Webhooks:** verify with the raw body, store each event id and ignore repeats, and re-check the status with the provider before giving value. Flutterwave (`verif-hash`) and Sokin (`x-api-key`) use static shared secrets with no timestamp, so deduplicating events is the only protection against replays there.
+- **Transport:** adapters refuse non-https base URLs (localhost is allowed for testing) and responses larger than 5 MB.
+- **Secrets** are kept in private fields, so logging or serialising an adapter never prints them.
+
 ---
 
 ## Bridge (`bridge`) · beta
@@ -29,7 +37,7 @@ How Finx maps to Bridge:
 - `createPaymentIntent` creates a transfer the payer funds. Pass `providerOptions.destination`; the payer's bank details come back in `nextAction.instructions`.
 - `createVA` needs `providerOptions.destination` (where deposits are forwarded). The returned id is `customerId:virtualAccountId`, which `closeVA` accepts.
 - `refund` is not supported: Bridge returns and refunds automatically.
-- Every POST sends `Idempotency-Key` (your `reference`, or a generated UUID).
+- Every POST sends `Idempotency-Key`: your `reference` for payouts (required), a generated UUID for payment intents and virtual accounts unless you pass `providerOptions.idempotencyKey`.
 - Webhooks: `X-Webhook-Signature: t=<ms>,v0=<base64>`, RSA over SHA-256 of `<t>.<raw body>`.
 
 ## Nuvion (`nuvion`) · beta
@@ -43,14 +51,15 @@ Multi-currency accounts, local account details, payouts over bank, mobile money 
 | `entityId` | usually | Entity payouts and counterparties belong to |
 | `accountId` | usually | Default source account / account to issue details on |
 | `webhookSecret` | for webhooks | Full secret including the `nv_wsk_` prefix |
+| `webhookToleranceMs` | no | Reject webhooks whose signed timestamp is older than this. Default 5 minutes |
 
 - `createPayout` runs Nuvion's three steps (counterparty, payment details, transfer). To reuse saved ones pass `beneficiary.id` (counterparty) and `providerOptions.paymentDetailId`.
-- `reference` becomes `unique_reference`, Nuvion's duplicate guard. A failed transfer still uses up its reference, so retry with a new one.
+- `reference` (required) becomes `unique_reference`, Nuvion's duplicate guard. Retry a timed-out transfer with the same reference; a transfer Nuvion has confirmed as failed still uses up its reference, so only then use a new one.
 - Business counterparties need `providerOptions.counterpartyProfile` (see Nuvion's Counterparties guide).
 - Cross-currency payouts: pass `providerOptions.fxQuoteId`.
 - `createVA` issues account details on `providerOptions.accountId` / `config.accountId`. They start `inactive` (Nuvion `pending`) until `account_details.updated` arrives.
 - Collections arrive on account details as `inflows.completed`, mapped to `events.virtual_account.credit`.
-- Webhooks: pass all headers. HMAC-SHA256 hex of `<x-nuvion-event-timestamp>.<raw body>`.
+- Webhooks: pass all headers. HMAC-SHA256 hex of `<x-nuvion-event-timestamp>.<raw body>`, and the timestamp must be within `webhookToleranceMs` of now.
 
 ## Sokin (`sokin`) · preview
 
@@ -95,7 +104,7 @@ Hosted checkout (cards, bank transfer, USSD, mobile money), payouts to bank acco
 
 ## Sandbox (`sandbox`) · stable
 
-No network calls. Payment intents over 100000 minor units fail; confirmations succeed 90% of the time. Use `setMockDelay(ms)` to speed up tests.
+No network calls. Payment intents over 100000 minor units fail; confirmations succeed 90% of the time. Use `setMockDelay(ms)` to speed up tests. **Development only:** it treats every webhook as valid, so it refuses to start when `NODE_ENV=production` (override with `allowInProduction: true` only for demos).
 
 ---
 

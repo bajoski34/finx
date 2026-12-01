@@ -2,6 +2,7 @@
  * OpenTelemetry integration for distributed tracing and metrics
  */
 
+import * as crypto from 'node:crypto';
 import { TelemetryConfig, TraceSpan, MetricTags } from './types';
 
 export class OpenTelemetryProvider {
@@ -51,11 +52,12 @@ export class OpenTelemetryProvider {
     console.log(`📈 Metric: ${name} = ${value}`, tags);
   }
 
+  // W3C trace context sizes: 16-byte trace id, 8-byte span id, from a secure random source.
   private generateTraceId(): string {
-    return Math.random().toString(36).substr(2, 16);
+    return crypto.randomBytes(16).toString('hex');
   }
 
   private generateSpanId(): string {
-    return Math.random().toString(36).substr(2, 8);
+    return crypto.randomBytes(8).toString('hex');
   }
 }
