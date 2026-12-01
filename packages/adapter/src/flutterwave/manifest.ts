@@ -4,6 +4,10 @@ export const flutterwaveManifest: AdapterManifest = {
     name: '@finx/flutterwave-adapter',
     key: 'flutterwave',
     version: '3.0.0',
+    displayName: 'Flutterwave',
+    description: 'Cards, bank transfer, mobile money and payouts across Africa. Adapter calls are still stubbed.',
+    maturity: 'planned',
+    docsUrl: 'https://developer.flutterwave.com',
     capabilities: {
         rails: ['card', 'bank_transfer', 'open_banking', 'mobile_money', 'wallet'],
         currencies: ['NGN', 'USD', 'GBP', 'EUR', 'KES', 'GHS'],

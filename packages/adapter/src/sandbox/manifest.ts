@@ -4,6 +4,9 @@ export const sandboxManifest: AdapterManifest = {
   name: '@finx/sandbox-adapter',
   key: 'sandbox',
   version: '1.0.0',
+  displayName: 'Sandbox',
+  description: 'Mock provider for tests and demos. No network calls.',
+  maturity: 'stable',
   capabilities: {
     rails: ['card', 'bank_transfer', 'open_banking', 'mobile_money', 'wallet'],
     currencies: ['NGN', 'USD', 'GBP', 'EUR', 'KES', 'GHS'],

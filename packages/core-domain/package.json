@@ -1,7 +1,21 @@
 {
   "name": "@finx/core-domain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "commonjs",
-  "main": "index.js",
-  "types": "index.d.ts"
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Shared domain types and the RailAdapter contract for Finx.",
+  "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/core-domain"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "author": "Abraham Olaobaju"
 }
