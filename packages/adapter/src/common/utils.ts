@@ -48,13 +48,16 @@ function numberToPlainString(n: number): string {
   return n.toFixed(20).replace(/\.?0+$/, '');
 }
 
+// Random per-process key, so the digests below are never a stored or reusable hash of a secret.
+const COMPARE_KEY = crypto.randomBytes(32);
+
 /**
- * Constant-time string comparison. Both sides are hashed first so the comparison does not
- * leak the length of the secret either.
+ * Constant-time string comparison. Both sides are HMAC'd to a fixed length first, so the
+ * comparison does not leak the length of the secret either. Nothing here is stored.
  */
 export function timingSafeEqualStr(a: string, b: string): boolean {
-  const ha = crypto.createHash('sha256').update(a).digest();
-  const hb = crypto.createHash('sha256').update(b).digest();
+  const ha = crypto.createHmac('sha256', COMPARE_KEY).update(a).digest();
+  const hb = crypto.createHmac('sha256', COMPARE_KEY).update(b).digest();
   return crypto.timingSafeEqual(ha, hb);
 }
 
