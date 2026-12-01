@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @finxjs/core-domain, @finxjs/adapters, @finxjs/ledger and @finxjs/pricing to npm when a GitHub release is published.
+# Publishes @finxjs/core-domain, @finxjs/adapters, @finxjs/ledger, @finxjs/pricing, @finxjs/webhooks and @finxjs/idempotency to npm when a GitHub release is published.
 # The release tag must match the package versions, e.g. tag v0.3.0 for version 0.3.0.
 # Needs an npm automation token in the NPM_TOKEN repository secret.
 
@@ -40,7 +40,7 @@ jobs:
         if: github.event_name == 'release'
         run: |
           TAG="${GITHUB_REF_NAME#v}"
-          for pkg in core-domain adapter ledger pricing; do
+          for pkg in core-domain adapter ledger pricing webhooks idempotency; do
             V=$(node -p "require('./packages/$pkg/package.json').version")
             if [ "$V" != "$TAG" ]; then
               echo "packages/$pkg is $V but the release tag is $GITHUB_REF_NAME"; exit 1
@@ -53,6 +53,8 @@ jobs:
           npm pack --dry-run ./dist/packages/adapter
           npm pack --dry-run ./dist/packages/ledger
           npm pack --dry-run ./dist/packages/pricing
+          npm pack --dry-run ./dist/packages/webhooks
+          npm pack --dry-run ./dist/packages/idempotency
 
       - name: Publish
         if: github.event_name == 'release' || inputs.dry_run == false
@@ -63,3 +65,5 @@ jobs:
           npm publish ./dist/packages/adapter --provenance --access public
           npm publish ./dist/packages/ledger --provenance --access public
           npm publish ./dist/packages/pricing --provenance --access public
+          npm publish ./dist/packages/webhooks --provenance --access public
+          npm publish ./dist/packages/idempotency --provenance --access public

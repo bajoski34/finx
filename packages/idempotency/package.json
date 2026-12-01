@@ -1,23 +1,17 @@
 {
-  "name": "idempotency",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "build": "tsc -b tsconfig.lib.json",
-    "test": "jest",
-    "lint": "eslint . --ext .ts",
-    "dev": "ts-node-dev --respawn --transpile-only src/idempotency-service.spec.ts"
-  },
-  "keywords": [],
-  "author": "",
+  "name": "@finxjs/idempotency",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Idempotency keys for Finx APIs: one response per Idempotency-Key, reused keys with a different body rejected, in-flight retries refused. Memory or Postgres storage.",
+  "keywords": ["idempotency", "idempotency-key", "payments", "fintech", "postgres", "api"],
   "license": "ISC",
-  "packageManager": "pnpm@10.13.1",
-  "devDependencies": {
-    "@types/jest": "^30.0.0",
-    "@types/node": "^24.3.1",
-    "jest": "^30.1.3",
-    "ts-jest": "^29.4.1",
-    "typescript": "^5.9.2"
-  }
+  "author": "Abraham Olaobaju",
+  "repository": { "type": "git", "url": "git+https://github.com/bajoski34/finx.git", "directory": "packages/idempotency" },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": { "url": "https://github.com/bajoski34/finx/issues" },
+  "publishConfig": { "access": "public" },
+  "engines": { "node": ">=18" },
+  "files": ["src", "README.md", "LICENSE"]
 }
