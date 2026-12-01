@@ -1,7 +1,7 @@
 import { AdapterManifest } from '../type';
 
 export const nuvionManifest: AdapterManifest = {
-  name: '@finx/nuvion-adapter',
+  name: '@finxjs/nuvion-adapter',
   key: 'nuvion',
   version: '0.1.0',
   displayName: 'Nuvion',

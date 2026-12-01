@@ -36,7 +36,7 @@ Jeeves does not publish a developer API yet, so its adapter is a placeholder tha
 The packages run on Node.js 18+ and have no third-party runtime dependencies.
 
 ```bash
-npm install @finx/adapters
+npm install @finxjs/adapters
 ```
 
 To work on Finx itself (needs Node.js 20+):
@@ -51,7 +51,7 @@ npm run ci          # lint + test + build every package
 ### Send a payout
 
 ```ts
-import { createAdapter } from '@finx/adapters';
+import { createAdapter } from '@finxjs/adapters';
 
 const nuvion = createAdapter('nuvion', {
   apiKey: process.env.NUVION_API_KEY!,
@@ -80,7 +80,7 @@ Swap `'nuvion'` for `'bridge'` or `'sokin'` and the call shape stays the same. A
 
 ```ts
 import express from 'express';
-import { createAdapter } from '@finx/adapters';
+import { createAdapter } from '@finxjs/adapters';
 
 const bridge = createAdapter('bridge', {
   apiKey: process.env.BRIDGE_API_KEY!,
@@ -102,7 +102,7 @@ app.post('/webhooks/bridge', express.raw({ type: 'application/json' }), (req, re
 ### Pick a provider by capability
 
 ```ts
-import { findAdapters } from '@finx/adapters';
+import { findAdapters } from '@finxjs/adapters';
 
 findAdapters({ currency: 'NGN', feature: 'payouts' }); // -> Flutterwave (and the sandbox)
 findAdapters({ currency: 'GBP', feature: 'payouts' }); // -> Flutterwave, Nuvion, Sokin (and the sandbox)
@@ -129,7 +129,7 @@ apps/
   cli/             finx CLI: list adapters, scaffold, sandbox
 packages/
   core-domain/     RailAdapter contract and shared types
-  adapter/         @finx/adapters: every provider adapter, registry, HTTP client, errors
+  adapter/         @finxjs/adapters: every provider adapter, registry, HTTP client, errors
   idempotency/     request keys, locks and cached responses
   telemetry/       OpenTelemetry + Mixpanel
   contracts/       OpenAPI + event schemas
@@ -167,7 +167,7 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] Flutterwave v3 adapter
 - [ ] Flutterwave v4 (OAuth) support
 - [ ] Paystack, Stripe, Wise, Airwallex, M-Pesa adapters ([request one](https://github.com/bajoski34/finx/issues/new?template=provider_request.yml))
-- [x] npm release pipeline for `@finx/core-domain` and `@finx/adapters`
+- [x] npm release pipeline for `@finxjs/core-domain` and `@finxjs/adapters`
 - [ ] Publish the `finx` CLI to npm
 - [ ] Double-entry ledger and routing / failover between providers
 - [ ] Python and PHP clients for the API gateway

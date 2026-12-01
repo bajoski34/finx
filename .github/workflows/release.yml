@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes @finx/core-domain and @finx/adapters to npm when a GitHub release is published.
+# Publishes @finxjs/core-domain and @finxjs/adapters to npm when a GitHub release is published.
 # The release tag must match the package versions, e.g. tag v0.3.0 for version 0.3.0.
 # Needs an npm automation token in the NPM_TOKEN repository secret.
 

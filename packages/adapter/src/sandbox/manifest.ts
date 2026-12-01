@@ -1,7 +1,7 @@
 import {AdapterManifest} from "../type";
 
 export const sandboxManifest: AdapterManifest = {
-  name: '@finx/sandbox-adapter',
+  name: '@finxjs/sandbox-adapter',
   key: 'sandbox',
   version: '1.0.0',
   displayName: 'Sandbox',

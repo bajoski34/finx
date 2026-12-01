@@ -1,4 +1,4 @@
-import { Rail } from '@finx/core-domain';
+import { Rail } from '@finxjs/core-domain';
 
 /**
  * How far along an adapter is.

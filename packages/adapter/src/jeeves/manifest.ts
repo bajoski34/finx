@@ -1,7 +1,7 @@
 import { AdapterManifest } from '../type';
 
 export const jeevesManifest: AdapterManifest = {
-  name: '@finx/jeeves-adapter',
+  name: '@finxjs/jeeves-adapter',
   key: 'jeeves',
   version: '0.0.1',
   displayName: 'Jeeves',

@@ -1,4 +1,4 @@
-import { RailAdapter } from '@finx/core-domain';
+import { RailAdapter } from '@finxjs/core-domain';
 import { AdapterManifest } from './type';
 import { ConfigError } from './common/errors';
 import { sandboxManifest } from './sandbox/manifest';

@@ -1,5 +1,5 @@
 {
-  "name": "@finx/core-domain",
+  "name": "@finxjs/core-domain",
   "version": "0.3.0",
   "type": "commonjs",
   "main": "./src/index.js",

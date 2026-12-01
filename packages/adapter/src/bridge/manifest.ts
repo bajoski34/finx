@@ -1,7 +1,7 @@
 import { AdapterManifest } from '../type';
 
 export const bridgeManifest: AdapterManifest = {
-  name: '@finx/bridge-adapter',
+  name: '@finxjs/bridge-adapter',
   key: 'bridge',
   version: '0.1.0',
   displayName: 'Bridge',

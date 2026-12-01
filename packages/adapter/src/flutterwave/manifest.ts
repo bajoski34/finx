@@ -1,7 +1,7 @@
 import { AdapterManifest } from '../type';
 
 export const flutterwaveManifest: AdapterManifest = {
-  name: '@finx/flutterwave-adapter',
+  name: '@finxjs/flutterwave-adapter',
   key: 'flutterwave',
   version: '0.1.0',
   displayName: 'Flutterwave',

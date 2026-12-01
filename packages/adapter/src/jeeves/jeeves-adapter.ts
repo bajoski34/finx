@@ -1,4 +1,4 @@
-import { CoreEvent } from '@finx/core-domain';
+import { CoreEvent } from '@finxjs/core-domain';
 import { BaseAdapter } from '../common/base-adapter';
 import { NotSupportedError } from '../common/errors';
 import { jeevesManifest } from './manifest';

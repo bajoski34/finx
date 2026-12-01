@@ -1,15 +1,15 @@
-# @finx/adapters
+# @finxjs/adapters
 
 Payment provider adapters for [Finx](https://github.com/bajoski34/finx): one `RailAdapter` interface over Flutterwave, Bridge, Nuvion, Sokin and more.
 
 ```bash
-npm install @finx/adapters
+npm install @finxjs/adapters
 ```
 
 Requires Node.js 18+ (uses the built-in `fetch`). No third-party runtime dependencies.
 
 ```ts
-import { createAdapter } from '@finx/adapters';
+import { createAdapter } from '@finxjs/adapters';
 
 const flw = createAdapter('flutterwave', {
   secretKey: process.env.FLW_SECRET_KEY!,
