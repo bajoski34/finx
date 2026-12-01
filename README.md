@@ -109,6 +109,24 @@ findAdapters({ currency: 'GBP', feature: 'payouts' }); // -> Flutterwave, Nuvion
 findAdapters({ rail: 'stablecoin' });                  // -> Bridge, Nuvion manifests
 ```
 
+### Keep a ledger of every payout
+
+`@finxjs/ledger` is a double-entry ledger with two-phase transfers. A payout's amount is held the moment you create it, then settled or released by the provider's webhook. You can't spend the same balance twice, even under concurrency.
+
+```ts
+import { Ledger, PayoutLedger, PostgresLedgerStore } from '@finxjs/ledger';
+
+const ledger = new Ledger(new PostgresLedgerStore({ pool }));        // or MemoryLedgerStore, TigerBeetleLedgerStore
+const payouts = new PayoutLedger(ledger, { floatAccount: (c) => `float:${c}`, feeAccount: (c) => `fees:${c}` });
+
+await payouts.reserve({ reference: 'inv-42', fromAccountId: 'wallet:ada', amount: 500_000, currency: 'NGN', fee: 5_000 });
+await flw.createPayout({ reference: 'inv-42', /* ... */ });
+// later, in the webhook handler:
+await payouts.settle(flw.mapWebhook(event));                          // posts, voids or reverses
+```
+
+Storage is pluggable: in-memory, Postgres (row locks, retries) or TigerBeetle. Every driver passes the same conformance suite, which CI runs against real Postgres and TigerBeetle. See [packages/ledger](packages/ledger/README.md).
+
 Or from the terminal:
 
 ```bash
@@ -146,6 +164,13 @@ flowchart TB
         flw & bridge & nuvion & sokin -.-> common
     end
 
+    subgraph ledgerpkg["@finxjs/ledger"]
+        ledger["Ledger<br/>reserve, commit, release"]
+        payoutl["PayoutLedger<br/>webhook to ledger"]
+        stores[("Memory, Postgres,<br/>TigerBeetle")]
+        payoutl --> ledger --> stores
+    end
+
     core["@finxjs/core-domain<br/>RailAdapter contract, types"]
     idem["Idempotency<br/>in-memory, single instance"]
     tele["Telemetry<br/>logging stubs"]
@@ -153,22 +178,23 @@ flowchart TB
 
     app --> gateway
     hooks --> gateway
-    gateway --> registry
+    gateway -.-> registry
     gateway -.-> idem
     gateway -.-> tele
     cli --> registry
+    gateway -.-> payoutl
     adapters -.->|implements| core
     common --> providers
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem built
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores built
     class gateway,jeeves,tele stub
 ```
 
-Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are dependencies that are planned but not wired yet (the gateway does not call adapters or the idempotency service yet).
+Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the ledger or the idempotency service yet.
 
-**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint, where `verifyWebhook` checks the signature against the raw body and `mapWebhook` turns the payload into a Finx event such as `events.payout.completed`.
+**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint, where `verifyWebhook` checks the signature against the raw body and `mapWebhook` turns the payload into a Finx event such as `events.payout.completed`. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
 
 ### Repository layout
 
@@ -182,7 +208,8 @@ packages/
   idempotency/     request keys, locks and cached responses
   telemetry/       OpenTelemetry + Mixpanel
   contracts/       OpenAPI + event schemas
-  ledger/ orchestration/ storage/ plugins/   (roadmap)
+  ledger/          @finxjs/ledger: double-entry, two-phase, memory/Postgres/TigerBeetle
+  orchestration/ storage/ plugins/   (roadmap)
 ```
 
 Each adapter implements the same contract:
@@ -228,7 +255,10 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [ ] Paystack, Stripe, Wise, Airwallex, M-Pesa adapters ([request one](https://github.com/bajoski34/finx/issues/new?template=provider_request.yml))
 - [x] npm release pipeline for `@finxjs/core-domain` and `@finxjs/adapters`
 - [ ] Publish the `finx` CLI to npm
-- [ ] Double-entry ledger and routing / failover between providers
+- [x] Double-entry ledger with Postgres and TigerBeetle drivers
+- [ ] Pricing: fees, FX markup and quotes posted atomically to the ledger
+- [ ] Webhook inbox with deduplication, and shared storage
+- [ ] Routing and failover between providers, sagas for multi-step flows
 - [ ] Python and PHP clients for the API gateway
 
 ## License

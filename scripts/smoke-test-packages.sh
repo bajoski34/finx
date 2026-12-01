@@ -8,10 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" --pack-destination "$WORK" --loglevel=warn >/dev/null
+npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" --pack-destination "$WORK" --loglevel=warn >/dev/null
 cd "$WORK"
 npm init -y >/dev/null
-npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz >/dev/null
+npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz >/dev/null
 
 node -e "
 const f = require('@finxjs/adapters');
@@ -24,6 +24,16 @@ console.log('require ok:', keys.join(', '));
 "
 
 printf "import { createAdapter } from '@finxjs/adapters';\nconsole.log('import ok:', createAdapter('sandbox').key);\n" > check.mjs
+node -e "
+const { Ledger, MemoryLedgerStore } = require('@finxjs/ledger');
+(async () => {
+  const l = new Ledger(new MemoryLedgerStore());
+  await l.openAccounts([{ id: 'a', currency: 'NGN', type: 'asset' }, { id: 'w', currency: 'NGN', type: 'liability' }]);
+  await l.record({ id: 'e', legs: [{ debit: 'a', credit: 'w', amount: 100 }] });
+  if ((await l.balance('w')).posted !== 100n) throw new Error('ledger broken');
+  console.log('ledger ok');
+})();
+"
 node check.mjs
 
 EXTRA=$(ls node_modules | grep -v '^@finxjs$' || true)
