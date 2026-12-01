@@ -26,7 +26,8 @@ describe('HTTP handlers', () => {
   it('works as a Fastify plugin and leaves the rest of the app parsing JSON', async () => {
     const app = fastify();
     await app.register(fastifyWebhooks(makeInbox()), { prefix: '/webhooks' });
-    app.post('/api/echo', async (req) => req.body);
+    // Proves the rest of the app still parses JSON, without reflecting the input back.
+    app.post('/api/json', async (req) => ({ parsed: typeof req.body === 'object' && (req.body as { a?: number }).a === 1 }));
     const base = await app.listen({ port: 0, host: '127.0.0.1' });
     const post = (path: string, payload: string, headers: Record<string, string> = {}) =>
       fetch(base + path, { method: 'POST', body: payload, headers: { 'content-type': 'application/json', ...headers } });
@@ -37,7 +38,7 @@ describe('HTTP handlers', () => {
       expect(await again.json()).toEqual({ status: 'duplicate' });
       expect((await post('/webhooks/flutterwave', body, { 'verif-hash': 'x' })).status).toBe(401);
       expect((await post('/webhooks/flutterwave', 'x'.repeat(2 * 1024 * 1024), { 'verif-hash': SECRET })).status).toBe(413);
-      expect(await (await post('/api/echo', '{"a":1}')).json()).toEqual({ a: 1 });
+      expect(await (await post('/api/json', '{"a":1}')).json()).toEqual({ parsed: true });
     } finally {
       await app.close();
     }
