@@ -83,6 +83,27 @@ describe('PayoutLedger', () => {
     expect((await ledger.getEntry('payout:po-1'))?.status).toBe('released');
   });
 
+  it('takes fee legs to several accounts in the same entry, and refunds them all on reversal when asked', async () => {
+    const { ledger } = await setup();
+    await ledger.openAccount({ id: 'partner:NGN', currency: 'NGN', type: 'revenue' });
+    const payouts = new PayoutLedger(ledger, { floatAccount: (c) => `float:${c}`, refundFeeOnReversal: true });
+    await payouts.reserve({
+      reference: 'po-9',
+      fromAccountId: 'wallet:ada',
+      amount: 500_000,
+      currency: 'NGN',
+      fees: [{ accountId: 'fees:NGN', amount: 4_000 }, { accountId: 'partner:NGN', amount: 1_000 }, { accountId: 'fees:NGN', amount: 0 }],
+    });
+    expect((await ledger.getEntry('payout:po-9'))?.legs).toHaveLength(3);
+    expect((await ledger.balance('wallet:ada')).available).toBe(495_000n);
+    await payouts.settle(transferWebhook('SUCCESSFUL', 'po-9'));
+    expect((await ledger.balance('partner:NGN')).posted).toBe(1_000n);
+    await payouts.settle(transferWebhook('FAILED', 'po-9'));
+    expect((await ledger.balance('wallet:ada')).posted).toBe(1_000_000n);
+    expect((await ledger.balance('partner:NGN')).posted).toBe(0n);
+    expect((await ledger.balance('fees:NGN')).posted).toBe(0n);
+  });
+
   it('needs a fee account to charge fees', async () => {
     const ledger = new Ledger(new MemoryLedgerStore());
     const payouts = new PayoutLedger(ledger, { floatAccount: (c) => `float:${c}` });

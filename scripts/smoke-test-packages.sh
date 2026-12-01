@@ -8,10 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" --pack-destination "$WORK" --loglevel=warn >/dev/null
+npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" --pack-destination "$WORK" --loglevel=warn >/dev/null
 cd "$WORK"
 npm init -y >/dev/null
-npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz >/dev/null
+npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz >/dev/null
 
 node -e "
 const f = require('@finxjs/adapters');
@@ -33,6 +33,12 @@ const { Ledger, MemoryLedgerStore } = require('@finxjs/ledger');
   if ((await l.balance('w')).posted !== 100n) throw new Error('ledger broken');
   console.log('ledger ok');
 })();
+"
+node -e "
+const { Pricing } = require('@finxjs/pricing');
+const p = new Pricing({ plans: [{ id: 'p', version: 1, rules: [{ name: 'f', fee: { type: 'percent', bps: 150, plus: 10000 } }] }], defaultPlanId: 'p' });
+if (p.quote({ kind: 'payout', amount: 10000000, currency: 'NGN' }).senderFees !== 160000n) throw new Error('pricing broken');
+console.log('pricing ok');
 "
 node check.mjs
 
