@@ -74,9 +74,24 @@ Embedded global payments from corporate currency accounts, 70+ payout currencies
 
 Corporate cards, Jeeves Pay cross-border vendor payments and stablecoin-powered Instant Pay. Jeeves does not publish a developer API, so every operation throws `NotSupportedError`. The adapter is registered so it appears in listings and the contract is ready when access exists.
 
-## Flutterwave (`flutterwave`) · planned
+## Flutterwave (`flutterwave`) · beta
 
-The class exists but its methods still return mock data. A real v3/v4 implementation is on the roadmap.
+Hosted checkout (cards, bank transfer, USSD, mobile money), payouts to bank accounts and mobile wallets, refunds and virtual accounts across Africa. Uses the [v3 API](https://developer.flutterwave.com).
+
+| Config | Required | Notes |
+|---|---|---|
+| `secretKey` | yes | `FLWSECK_TEST-...` for test mode, `FLWSECK-...` for live. Same base URL for both |
+| `webhookSecretHash` | for webhooks | The secret hash from your dashboard webhook settings |
+| `redirectUrl` | for checkout | Default redirect after hosted checkout; override per call with `providerOptions.redirectUrl` |
+
+- `createPaymentIntent` starts Flutterwave Standard checkout. The intent id is your `reference` (Flutterwave's `tx_ref`); send the customer to `nextAction.url`. `customer.email` is required.
+- `confirmPaymentIntent(txRef, { amount, currency })` verifies by `tx_ref`. **Always pass the expected amount and currency**: a payment for less, or in another currency, comes back as `failed` so you never give value for an underpayment.
+- `refund(transactionId, amountMinor?, currency?)` takes Flutterwave's numeric transaction id (`providerId` from confirm). Omit the amount for a full refund.
+- `createPayout` needs `beneficiary.bank.bankCode` (e.g. `044`, or a mobile money code such as `MPS`) and `accountNumber` (or phone number). `reference` is Flutterwave's duplicate guard: reuse it when retrying a payout so it is never sent twice. Corridor-specific fields (e.g. `meta` for USD/GBP/EUR) go in `providerOptions.transfer`.
+- `createVA` needs `providerOptions.email`. Static accounts (`isPermanent: true`) also need `bvn`; dynamic accounts take a one-off `providerOptions.amount` in minor units. The id returned is the `order_ref`, which `closeVA` deactivates.
+- Flutterwave sometimes answers HTTP 200 with `"status": "error"`; the adapter raises that as a `ProviderError`.
+- Webhooks: `verif-hash` must equal your secret hash. A base64 HMAC-SHA256 `flutterwave-signature` header keyed with the same secret is also accepted. `charge.completed` maps to `events.payment.succeeded` / `.failed`, `transfer.completed` to `events.payout.completed` / `.failed`.
+- Not yet: v4 (OAuth client credentials), direct card charges (need PCI DSS and encryption), bulk transfers.
 
 ## Sandbox (`sandbox`) · stable
 
@@ -88,9 +103,10 @@ No network calls. Payment intents over 100000 minor units fail; confirmations su
 
 | Event | Meaning | Emitted by |
 |---|---|---|
-| `events.payout.pending` | Payout created | Nuvion |
-| `events.payout.completed` | Payout delivered | Nuvion, Sokin |
-| `events.payout.failed` | Payout failed or rejected | Nuvion, Sokin |
+| `events.payment.succeeded` / `.failed` / `.pending` | Customer payment outcome | Flutterwave |
+| `events.payout.pending` | Payout created | Nuvion, Flutterwave |
+| `events.payout.completed` | Payout delivered | Nuvion, Sokin, Flutterwave |
+| `events.payout.failed` | Payout failed or rejected | Nuvion, Sokin, Flutterwave |
 | `events.payout.cancelled` | Payout cancelled | Nuvion |
 | `events.transfer.completed` / `.failed` / `.updated` | Transfer state change | Bridge |
 | `events.virtual_account.credit` | Money arrived on a virtual account / account details | Bridge, Nuvion, Sokin |

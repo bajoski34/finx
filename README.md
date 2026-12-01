@@ -8,7 +8,7 @@
 
 **Finx is an open-source toolkit for building fintech products on top of many payment providers through one interface.**
 
-Write your payout, collection and virtual-account logic once against `RailAdapter`, then switch or combine providers (Bridge, Nuvion, Sokin, Flutterwave, and more) with configuration instead of rewrites. Amounts are always integers in minor units, every provider's errors look the same, and webhooks from every provider are verified and normalised into one event vocabulary.
+Write your payout, collection and virtual-account logic once against `RailAdapter`, then switch or combine providers (Flutterwave, Bridge, Nuvion, Sokin, and more) with configuration instead of rewrites. Amounts are always integers in minor units, every provider's errors look the same, and webhooks from every provider are verified and normalised into one event vocabulary.
 
 > **Status: early (v0.x).** The adapter contract is settling and APIs may change between minor versions. Use the sandbox adapter freely; test real providers in their sandboxes before moving money.
 
@@ -19,10 +19,10 @@ Write your payout, collection and virtual-account logic once against `RailAdapte
 | Provider | Key | Rails | Payouts | Collections | Virtual accounts | Webhooks | Maturity |
 |---|---|---|---|---|---|---|---|
 | Sandbox | `sandbox` | all (mocked) | ✅ | ✅ | ✅ | ✅ | stable |
+| [Flutterwave](https://developer.flutterwave.com) | `flutterwave` | card, bank transfer, mobile money, USSD | ✅ bank + mobile money | ✅ hosted checkout + refunds | ✅ NGN and more | ✅ `verif-hash` | beta |
 | [Bridge](https://apidocs.bridge.xyz) | `bridge` | bank transfer, stablecoin, wallet | ✅ | ✅ deposit instructions | ✅ USD/EUR | ✅ RSA-signed | beta |
 | [Nuvion](https://docs.nuvion.co) | `nuvion` | bank, mobile money, stablecoin, FX | ✅ | via account details | ✅ account details | ✅ HMAC-SHA256 | beta |
 | [Sokin](https://docs.sokin.com) | `sokin` | bank transfer, FX | ✅ | – | – (issued at onboarding) | ✅ auth key | preview |
-| [Flutterwave](https://developer.flutterwave.com) | `flutterwave` | card, bank, mobile money | stub | stub | stub | stub | planned |
 | [Jeeves](https://www.tryjeeves.com) | `jeeves` | bank, cards, stablecoin | – | – | – | – | planned |
 
 **Maturity:** *stable* is tested and production-ready · *beta* is built against the provider's public docs and needs real sandbox mileage · *preview* works but some parts of the provider's API are undocumented · *planned* is listed so you can find it and help build it.
@@ -33,7 +33,13 @@ Jeeves does not publish a developer API yet, so its adapter is a placeholder tha
 
 ## Quick start
 
-The packages run on Node.js 18+; developing in this repo needs Node.js 20+.
+The packages run on Node.js 18+ and have no third-party runtime dependencies.
+
+```bash
+npm install @finx/adapters
+```
+
+To work on Finx itself (needs Node.js 20+):
 
 ```bash
 git clone https://github.com/bajoski34/finx.git
@@ -98,7 +104,8 @@ app.post('/webhooks/bridge', express.raw({ type: 'application/json' }), (req, re
 ```ts
 import { findAdapters } from '@finx/adapters';
 
-findAdapters({ currency: 'GBP', feature: 'payouts' }); // -> Nuvion, Sokin manifests
+findAdapters({ currency: 'NGN', feature: 'payouts' }); // -> Flutterwave (and the sandbox)
+findAdapters({ currency: 'GBP', feature: 'payouts' }); // -> Flutterwave, Nuvion, Sokin (and the sandbox)
 findAdapters({ rail: 'stablecoin' });                  // -> Bridge, Nuvion manifests
 ```
 
@@ -157,9 +164,11 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 
 - [x] Adapter contract, registry and shared HTTP client
 - [x] Bridge, Nuvion, Sokin adapters; Jeeves placeholder
-- [ ] Real Flutterwave adapter (v3 + v4)
+- [x] Flutterwave v3 adapter
+- [ ] Flutterwave v4 (OAuth) support
 - [ ] Paystack, Stripe, Wise, Airwallex, M-Pesa adapters ([request one](https://github.com/bajoski34/finx/issues/new?template=provider_request.yml))
-- [ ] Published npm packages (`@finx/core-domain`, `@finx/adapters`, `finx` CLI)
+- [x] npm release pipeline for `@finx/core-domain` and `@finx/adapters`
+- [ ] Publish the `finx` CLI to npm
 - [ ] Double-entry ledger and routing / failover between providers
 - [ ] Python and PHP clients for the API gateway
 

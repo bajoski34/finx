@@ -1,0 +1,57 @@
+name: Release
+
+# Publishes @finx/core-domain and @finx/adapters to npm when a GitHub release is published.
+# The release tag must match the package versions, e.g. tag v0.3.0 for version 0.3.0.
+# Needs an npm automation token in the NPM_TOKEN repository secret.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and pack without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run ci
+      - run: ./scripts/smoke-test-packages.sh
+
+      - name: Check versions match the tag
+        if: github.event_name == 'release'
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          for pkg in core-domain adapter; do
+            V=$(node -p "require('./packages/$pkg/package.json').version")
+            if [ "$V" != "$TAG" ]; then
+              echo "packages/$pkg is $V but the release tag is $GITHUB_REF_NAME"; exit 1
+            fi
+          done
+
+      - name: Pack
+        run: |
+          npm pack --dry-run ./dist/packages/core-domain
+          npm pack --dry-run ./dist/packages/adapter
+
+      - name: Publish
+        if: github.event_name == 'release' || inputs.dry_run == false
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish ./dist/packages/core-domain --provenance --access public
+          npm publish ./dist/packages/adapter --provenance --access public
