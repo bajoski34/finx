@@ -1,0 +1,42 @@
+{
+  "name": "@finxjs/ledger",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Double-entry ledger for Finx with two-phase (reserve, post, void) transfers and pluggable storage: in-memory, Postgres or TigerBeetle.",
+  "keywords": [
+    "ledger",
+    "double-entry",
+    "tigerbeetle",
+    "postgres",
+    "payments",
+    "fintech",
+    "two-phase"
+  ],
+  "license": "ISC",
+  "author": "Abraham Olaobaju",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/ledger"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@finxjs/core-domain": "0.4.0"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

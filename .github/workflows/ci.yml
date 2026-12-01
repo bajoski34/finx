@@ -27,3 +27,44 @@ jobs:
       - run: ./scripts/smoke-test-packages.sh
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
+
+  # The ledger's conformance suite against a real Postgres and a real TigerBeetle cluster.
+  ledger-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: finx
+          POSTGRES_PASSWORD: finx
+          POSTGRES_DB: finx_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U finx" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TIGERBEETLE_VERSION: 0.18.0
+      TIGERBEETLE_SHA256: cef82bad3ddedaddb69f9f09f6fdde317c81702a8d4d40647557982bf37577bd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Start a single-replica TigerBeetle (checksum-verified)
+        run: |
+          curl -sSL -o tb.zip "https://github.com/tigerbeetle/tigerbeetle/releases/download/${TIGERBEETLE_VERSION}/tigerbeetle-x86_64-linux.zip"
+          echo "${TIGERBEETLE_SHA256}  tb.zip" | sha256sum -c -
+          unzip -q tb.zip -d tb
+          ./tb/tigerbeetle format --cluster=0 --replica=0 --replica-count=1 --development ./tb/0_0.tigerbeetle
+          ./tb/tigerbeetle start --addresses=3000 --development ./tb/0_0.tigerbeetle > tb/log.txt 2>&1 &
+          sleep 2
+      - name: Ledger tests (memory, Postgres, TigerBeetle)
+        env:
+          FINX_TEST_PG_URL: postgres://finx:finx@localhost:5432/finx_test
+          FINX_TEST_TB_ADDRESS: '3000'
+        run: npx nx test ledger --skip-nx-cache
+      - if: failure()
+        run: cat tb/log.txt || true

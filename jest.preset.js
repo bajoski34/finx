@@ -1,9 +1,11 @@
+const path = require('path');
 const { pathsToModuleNameMapper } = require('ts-jest');
 const { compilerOptions } = require('./tsconfig.base.json');
 
 module.exports = {
+  // Workspace aliases resolve from the repo root, not from each package's own root.
   moduleNameMapper: pathsToModuleNameMapper(compilerOptions.paths, {
-    prefix: '<rootDir>/',
+    prefix: path.join(__dirname, '/'),
   }),
   transform: {
     '^.+\\.ts$': 'ts-jest',
