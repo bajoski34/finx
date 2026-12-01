@@ -41,6 +41,7 @@ export interface IdempotencyConfig {
   lockTimeoutSeconds: number;
   /** Upper bound on stored keys for the in-memory store. */
   maxEntries: number;
+  /** @deprecated pass `store` to the IdempotencyService constructor instead. */
   storage: {
     type: 'memory' | 'redis' | 'database';
     connection?: any;

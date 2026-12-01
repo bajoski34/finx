@@ -2,6 +2,7 @@ import { TigerBeetleLedgerStore, tbId, MemoryMetadataStore } from './tigerbeetle
 import { FakeTigerBeetle } from '../testing/fake-tigerbeetle';
 import { ledgerConformance } from '../testing/conformance';
 import { LedgerError } from '../errors';
+import { PostgresMetadataStore } from './tigerbeetle-pg-metadata';
 
 let clock = Date.now();
 
@@ -14,6 +15,29 @@ ledgerConformance('tigerbeetle (fake cluster)', {
   concurrent: true,
   prefix: () => '',
 });
+
+/* The same suite with ids and metadata kept in Postgres, when FINX_TEST_PG_URL is set. */
+const pgUrl = process.env['FINX_TEST_PG_URL'];
+if (pgUrl) {
+  const { Pool } = require('pg');
+  const pool = new Pool({ connectionString: pgUrl, max: 10 });
+  const prefix = `tbmeta_${process.pid}_${Date.now().toString(36)}_`;
+  beforeAll(() => new PostgresMetadataStore({ pool, tablePrefix: prefix }).migrate());
+  afterAll(async () => {
+    await pool.query(`drop table if exists ${prefix}accounts, ${prefix}transfers`);
+    await pool.end();
+  });
+  let m = 0;
+  ledgerConformance('tigerbeetle (fake cluster, postgres metadata)', {
+    make: async () => new TigerBeetleLedgerStore({ client: new FakeTigerBeetle(() => clock), now: () => clock, metadata: new PostgresMetadataStore({ pool, tablePrefix: prefix }) }),
+    advance: async (ms) => {
+      clock += ms;
+    },
+    releasesExpiredBalancesImmediately: true,
+    concurrent: true,
+    prefix: () => `pgm${++m}-`,
+  });
+}
 
 /*
  * Runs against a real TigerBeetle when FINX_TEST_TB_ADDRESS is set (CI starts one). TigerBeetle

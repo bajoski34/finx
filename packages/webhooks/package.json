@@ -1,0 +1,43 @@
+{
+  "name": "@finxjs/webhooks",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "A durable webhook inbox for Finx: verifies provider signatures, stores each event once, and runs your handlers with retries, backoff, dead-lettering and replay. Memory or Postgres storage; Express, Fastify and fetch-style handlers.",
+  "keywords": [
+    "webhooks",
+    "inbox",
+    "idempotency",
+    "payments",
+    "fintech",
+    "flutterwave",
+    "postgres",
+    "outbox"
+  ],
+  "license": "ISC",
+  "author": "Abraham Olaobaju",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/webhooks"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@finxjs/core-domain": "0.4.0"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

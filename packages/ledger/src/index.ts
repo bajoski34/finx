@@ -8,3 +8,4 @@ export { PostgresLedgerStore } from './stores/postgres';
 export type { PostgresLedgerStoreOptions, PgPoolLike, PgClientLike } from './stores/postgres';
 export { TigerBeetleLedgerStore, MemoryMetadataStore, DEFAULT_CURRENCY_LEDGERS, tbId } from './stores/tigerbeetle';
 export type { TigerBeetleLedgerStoreOptions, TigerBeetleClientLike, LedgerMetadataStore, TbAccount, TbTransfer } from './stores/tigerbeetle';
+export { PostgresMetadataStore } from './stores/tigerbeetle-pg-metadata';

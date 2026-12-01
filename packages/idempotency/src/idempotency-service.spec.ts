@@ -115,8 +115,8 @@ describe('IdempotencyService security', () => {
     const service = new IdempotencyService();
     const k = service.generateKey('POST', '/payouts', '{}', 'org1', 'k');
     await service.checkIdempotency(k);
-    const record = (service as any).storage.get(k.key);
-    expect(Date.parse(record.lockExpiry) - Date.now()).toBeGreaterThan(95_000);
+    const record = await service.store.get(k.key);
+    expect(Date.parse(record!.lockExpiry!) - Date.now()).toBeGreaterThan(95_000);
     await expect(service.checkIdempotency(k)).rejects.toBeInstanceOf(IdempotencyConflictError);
   });
 

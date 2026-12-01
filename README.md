@@ -142,6 +142,23 @@ await payouts.reserve(payoutReservation(confirmed, { reference: 'inv-42', fromAc
 
 See [packages/pricing](packages/pricing/README.md).
 
+### Handle webhooks once: the inbox
+
+`@finxjs/webhooks` verifies each provider callback against its raw body, stores it under a stable id, and answers 200 straight away. Your handlers run afterwards with retries, backoff and a dead-letter list, so a provider's retries never run a handler twice and a failing handler never makes the provider retry. With the Postgres store, many workers drain the inbox in parallel without taking the same event.
+
+```ts
+import { WebhookInbox, PostgresInboxStore, fastifyWebhooks } from '@finxjs/webhooks';
+
+const inbox = new WebhookInbox({ adapters: { flutterwave: flw }, store: new PostgresInboxStore({ pool }) });
+inbox.on('events.payout.completed', (event) => payouts.settle(event));
+inbox.on('events.payout.failed', (event) => payouts.settle(event));
+
+await app.register(fastifyWebhooks(inbox), { prefix: '/webhooks' });   // Express and fetch handlers too
+inbox.start();
+```
+
+For your own API, `@finxjs/idempotency` gives each `Idempotency-Key` one response: retries replay it, a reused key with a different body is refused. Both packages, and the TigerBeetle driver's metadata, can live in Postgres, so Finx works the same on one server or twenty. See [packages/webhooks](packages/webhooks/README.md) and [packages/idempotency](packages/idempotency/README.md).
+
 Or from the terminal:
 
 ```bash
@@ -189,31 +206,40 @@ flowchart TB
     pricing["@finxjs/pricing<br/>plans, fees, FX, signed quotes"]
     pricing -.->|payoutReservation| payoutl
 
+    subgraph inboxpkg["@finxjs/webhooks"]
+        inbox["WebhookInbox<br/>verify, dedupe, store"]
+        workers["Workers<br/>retries, dead letters, replay"]
+        inbox --> workers
+    end
+    workers -->|settle| payoutl
+    inbox -->|verifyWebhook, mapWebhook| registry
+
     core["@finxjs/core-domain<br/>RailAdapter contract, types"]
-    idem["Idempotency<br/>in-memory, single instance"]
+    idem["@finxjs/idempotency<br/>memory or Postgres"]
     tele["Telemetry<br/>logging stubs"]
     providers["Payment provider APIs<br/>HTTPS only"]
 
     app --> gateway
-    hooks --> gateway
+    hooks --> inbox
     gateway -.-> registry
     gateway -.-> idem
     gateway -.-> tele
     cli --> registry
     gateway -.-> payoutl
     gateway -.-> pricing
+    gateway -.-> inbox
     adapters -.->|implements| core
     common --> providers
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing built
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers built
     class gateway,jeeves,tele stub
 ```
 
-Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the ledger or the idempotency service yet.
+Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the ledger, the inbox or the idempotency service yet.
 
-**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint, where `verifyWebhook` checks the signature against the raw body and `mapWebhook` turns the payload into a Finx event such as `events.payout.completed`. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
+**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint. The inbox checks the signature against the raw body with `verifyWebhook`, turns the payload into a Finx event such as `events.payout.completed` with `mapWebhook`, and stores it once. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
 
 ### Repository layout
 
@@ -224,12 +250,13 @@ apps/
 packages/
   core-domain/     RailAdapter contract and shared types
   adapter/         @finxjs/adapters: every provider adapter, registry, HTTP client, errors
-  idempotency/     request keys, locks and cached responses
+  idempotency/     @finxjs/idempotency: Idempotency-Key handling, memory/Postgres
+  webhooks/        @finxjs/webhooks: verified, deduplicated webhook inbox with retries
   telemetry/       OpenTelemetry + Mixpanel
   contracts/       OpenAPI + event schemas
   ledger/          @finxjs/ledger: double-entry, two-phase, memory/Postgres/TigerBeetle
   pricing/         @finxjs/pricing: plans, fees, FX markup, signed quotes
-  orchestration/ storage/ plugins/   (roadmap)
+  orchestration/ plugins/   (roadmap)
 ```
 
 Each adapter implements the same contract:
@@ -253,7 +280,7 @@ Errors are typed: `ConfigError` (fix your setup), `NotSupportedError` (this prov
 Finx moves money, so a few rules are enforced in code and a few are up to you. The full list is in [SECURITY.md](SECURITY.md#using-finx-safely).
 
 - **Every payout needs a `reference`.** Retrying with the same reference is what stops a timeout turning into a double payment.
-- **Verify every webhook** with `verifyWebhook` on the raw body, then record the event id so each event is handled once.
+- **Verify every webhook** on the raw body and handle each event once. `@finxjs/webhooks` does both; keep your handlers idempotent, since delivery to them is at least once.
 - **Confirm before giving value.** Re-check status with the provider (for Flutterwave, `confirmPaymentIntent` with the expected amount) instead of trusting a webhook body alone.
 - **`providerOptions` is for your code, not your users.** Never pass request input straight into it.
 - **Keep the sandbox out of production.** It accepts every webhook and refuses to start when `NODE_ENV=production`.
@@ -273,11 +300,11 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] Flutterwave v3 adapter
 - [ ] Flutterwave v4 (OAuth) support
 - [ ] Paystack, Stripe, Wise, Airwallex, M-Pesa adapters ([request one](https://github.com/bajoski34/finx/issues/new?template=provider_request.yml))
-- [x] npm release pipeline for `@finxjs/core-domain` and `@finxjs/adapters`
+- [x] npm release pipeline for every `@finxjs` package
 - [ ] Publish the `finx` CLI to npm
 - [x] Double-entry ledger with Postgres and TigerBeetle drivers
 - [x] Pricing: fees, FX markup and signed quotes, held atomically in the ledger
-- [ ] Webhook inbox with deduplication, and shared storage
+- [x] Webhook inbox with deduplication, and shared Postgres storage
 - [ ] Routing and failover between providers, sagas for multi-step flows
 - [ ] Python and PHP clients for the API gateway
 

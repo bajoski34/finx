@@ -129,7 +129,17 @@ const store = new TigerBeetleLedgerStore({
 - **What TigerBeetle enforces:** balances, `noOverdraft` limits (through its account flags), two-phase transfers, and atomic batches (sent as linked events).
 - **IDs:** Finx string ids map to stable 128-bit ids through `tbId(id)`. The same Finx id always gives the same TigerBeetle id, which is what makes retries safe.
 - **Ledger numbers:** each currency is its own TigerBeetle ledger, using its ISO 4217 numeric code. Add tokens and stablecoins with `currencies`.
-- **Metadata:** TigerBeetle stores only numbers, so names, currencies and metadata live in a `LedgerMetadataStore`. The default is in-memory; implement the five-method interface on your database for production.
+- **Metadata:** TigerBeetle stores only numbers, so names, currencies and metadata live in a `LedgerMetadataStore`. The default is in-memory. With more than one server, use `PostgresMetadataStore` so every server resolves the same names:
+
+  ```ts
+  import { TigerBeetleLedgerStore, PostgresMetadataStore } from '@finxjs/ledger';
+
+  const metadata = new PostgresMetadataStore({ pool });
+  await metadata.migrate();
+  const store = new TigerBeetleLedgerStore({ client, metadata });
+  ```
+
+  Or implement the five-method `LedgerMetadataStore` interface on another database.
 - **Expiry:** TigerBeetle releases expired reservations on its own schedule, so for a short while a balance may still show an expired hold.
 
 ## Testing your own driver

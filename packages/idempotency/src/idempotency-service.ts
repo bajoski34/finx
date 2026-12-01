@@ -6,36 +6,38 @@
  * instead of silently returning the wrong response. Two genuinely identical payouts are
  * therefore both allowed, as long as the client sends two different keys.
  *
- * This in-memory store is for development and single-instance deployments. Production needs a
- * shared store (e.g. Redis with SET NX PX) so every instance sees the same locks.
+ * Storage is pluggable. The default MemoryIdempotencyStore is per-process; with more than one
+ * server, pass `store: new PostgresIdempotencyStore({ pool })` so every server sees the same keys.
  */
 
 import * as crypto from 'node:crypto';
+import { IdempotencyStore } from './store';
+import { MemoryIdempotencyStore } from './stores/memory';
 import {
-  IdempotencyCapacityError,
   IdempotencyConfig,
   IdempotencyConflictError,
   IdempotencyKey,
   IdempotencyMismatchError,
-  IdempotencyRecord,
   IdempotencyResponse,
 } from './types';
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
 export class IdempotencyService {
-  private storage = new Map<string, IdempotencyRecord>();
-  private config: IdempotencyConfig;
+  private readonly config: IdempotencyConfig;
+  readonly store: IdempotencyStore;
 
-  constructor(config: Partial<IdempotencyConfig> = {}) {
+  constructor(config: Partial<IdempotencyConfig> & { store?: IdempotencyStore } = {}) {
+    const { store, ...rest } = config;
     this.config = {
       defaultTtlSeconds: 24 * 60 * 60, // 24 hours
       // Longer than an adapter call can take: 30s timeout x 3 attempts plus backoff.
       lockTimeoutSeconds: 120,
       maxEntries: 100_000,
       storage: { type: 'memory' },
-      ...config,
+      ...rest,
     };
+    this.store = store ?? new MemoryIdempotencyStore({ maxEntries: this.config.maxEntries });
   }
 
   /**
@@ -68,88 +70,47 @@ export class IdempotencyService {
    * flight and IdempotencyMismatchError if the key was used with a different body.
    */
   async checkIdempotency(key: IdempotencyKey): Promise<IdempotencyResponse | null> {
-    const now = Date.now();
-    const record = this.storage.get(key.key);
-
-    if (!record || now > Date.parse(record.key.expiresAt)) {
-      if (record) this.storage.delete(key.key);
-      this.createLock(key);
-      return null;
-    }
-
-    if (record.key.bodyHash !== key.bodyHash) {
-      throw new IdempotencyMismatchError();
-    }
-
-    if (record.locked) {
-      if (record.lockExpiry && now > Date.parse(record.lockExpiry)) {
-        this.createLock(key);
+    const now = new Date();
+    const result = await this.store.acquire(
+      {
+        key: key.key,
+        bodyHash: key.bodyHash,
+        record: { key, locked: true },
+        expiresAt: new Date(key.expiresAt),
+        lockExpiresAt: new Date(now.getTime() + this.config.lockTimeoutSeconds * 1000),
+      },
+      now,
+    );
+    switch (result.state) {
+      case 'acquired':
         return null;
-      }
-      throw new IdempotencyConflictError();
+      case 'completed':
+        return result.response;
+      case 'mismatch':
+        throw new IdempotencyMismatchError();
+      default:
+        throw new IdempotencyConflictError();
     }
-
-    return record.response ?? null;
   }
 
   /** Store the response for future repeats and release the lock. */
-  async storeResponse(key: IdempotencyKey, response: IdempotencyResponse): Promise<void> {
-    const record = this.storage.get(key.key);
-    if (record && record.key.bodyHash === key.bodyHash) {
-      record.response = response;
-      record.locked = false;
-      record.lockExpiry = undefined;
-    }
+  storeResponse(key: IdempotencyKey, response: IdempotencyResponse): Promise<void> {
+    return this.store.complete(key.key, key.bodyHash, response);
   }
 
   /** Release the lock after a failure the client may retry. The key is forgotten entirely. */
-  async releaseLock(key: IdempotencyKey): Promise<void> {
-    const record = this.storage.get(key.key);
-    if (record && record.locked && record.key.bodyHash === key.bodyHash) {
-      this.storage.delete(key.key);
-    }
+  releaseLock(key: IdempotencyKey): Promise<void> {
+    return this.store.release(key.key, key.bodyHash);
   }
 
-  private createLock(key: IdempotencyKey): void {
-    this.makeRoom();
-    this.storage.set(key.key, {
-      key,
-      locked: true,
-      lockExpiry: new Date(Date.now() + this.config.lockTimeoutSeconds * 1000).toISOString(),
-    });
+  /** Delete expired records (call periodically). Returns how many were removed. */
+  cleanup(): Promise<number> {
+    return this.store.cleanup(new Date());
   }
 
-  /** Keep the in-memory store bounded: drop expired entries, then the oldest completed ones. */
-  private makeRoom(): void {
-    if (this.storage.size < this.config.maxEntries) return;
-    this.cleanupSync();
-    for (const [k, r] of this.storage) {
-      if (this.storage.size < this.config.maxEntries) return;
-      if (!r.locked) this.storage.delete(k);
-    }
-    if (this.storage.size >= this.config.maxEntries) throw new IdempotencyCapacityError();
-  }
-
-  /** Clean up expired records (call periodically). */
-  async cleanup(): Promise<void> {
-    this.cleanupSync();
-  }
-
-  private cleanupSync(): void {
-    const now = Date.now();
-    for (const [k, r] of this.storage) {
-      if (Date.parse(r.key.expiresAt) < now) this.storage.delete(k);
-    }
-  }
-
+  /** Key counts. Only the memory store can report these cheaply; other stores return zeros. */
   getStats(): { totalKeys: number; lockedKeys: number; expiredKeys: number } {
-    const now = Date.now();
-    let lockedKeys = 0;
-    let expiredKeys = 0;
-    for (const r of this.storage.values()) {
-      if (r.locked) lockedKeys++;
-      if (Date.parse(r.key.expiresAt) < now) expiredKeys++;
-    }
-    return { totalKeys: this.storage.size, lockedKeys, expiredKeys };
+    const s = this.store as { stats?: () => { totalKeys: number; lockedKeys: number; expiredKeys: number } };
+    return s.stats ? s.stats() : { totalKeys: 0, lockedKeys: 0, expiredKeys: 0 };
   }
 }

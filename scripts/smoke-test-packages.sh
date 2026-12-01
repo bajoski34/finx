@@ -8,10 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" --pack-destination "$WORK" --loglevel=warn >/dev/null
+npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" "$ROOT/dist/packages/webhooks" "$ROOT/dist/packages/idempotency" --pack-destination "$WORK" --loglevel=warn >/dev/null
 cd "$WORK"
 npm init -y >/dev/null
-npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz >/dev/null
+npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz ./finxjs-webhooks-*.tgz ./finxjs-idempotency-*.tgz >/dev/null
 
 node -e "
 const f = require('@finxjs/adapters');
@@ -39,6 +39,31 @@ const { Pricing } = require('@finxjs/pricing');
 const p = new Pricing({ plans: [{ id: 'p', version: 1, rules: [{ name: 'f', fee: { type: 'percent', bps: 150, plus: 10000 } }] }], defaultPlanId: 'p' });
 if (p.quote({ kind: 'payout', amount: 10000000, currency: 'NGN' }).senderFees !== 160000n) throw new Error('pricing broken');
 console.log('pricing ok');
+"
+node -e "
+const { WebhookInbox, MemoryInboxStore } = require('@finxjs/webhooks');
+const { createAdapter } = require('@finxjs/adapters');
+(async () => {
+  const inbox = new WebhookInbox({ adapters: { sandbox: createAdapter('sandbox') }, store: new MemoryInboxStore() });
+  let seen = 0;
+  inbox.on('*', () => { seen++; });
+  const d = { provider: 'sandbox', rawBody: '{\"type\":\"ping\"}', headers: {} };
+  if ((await inbox.receive(d)).status !== 'accepted' || (await inbox.receive(d)).status !== 'duplicate') throw new Error('webhooks broken');
+  await inbox.process();
+  if (seen !== 1) throw new Error('webhooks handler broken');
+  console.log('webhooks ok');
+})();
+"
+node -e "
+const { IdempotencyService } = require('@finxjs/idempotency');
+(async () => {
+  const s = new IdempotencyService();
+  const k = s.generateKey('POST', '/payouts', '{}', 'org', 'k1');
+  if ((await s.checkIdempotency(k)) !== null) throw new Error('idempotency broken');
+  await s.storeResponse(k, { statusCode: 201, headers: {}, body: { ok: true }, createdAt: '' });
+  if ((await s.checkIdempotency(k)).statusCode !== 201) throw new Error('idempotency replay broken');
+  console.log('idempotency ok');
+})();
 "
 node check.mjs
 
