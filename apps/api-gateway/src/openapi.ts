@@ -80,8 +80,17 @@ export function buildOpenApi(version = '0.5.0') {
       version,
       description: 'Accounts, quotes and payouts across payment providers, with safe failover. Amounts are integers in minor units.',
       license: { name: 'ISC', identifier: 'ISC' },
+      contact: { name: 'Finx', url: 'https://github.com/bajoski34/finx' },
     },
     servers: [{ url: 'http://localhost:3000', description: 'Local' }],
+    tags: [
+      { name: 'accounts', description: 'Customer accounts: balances that payouts are paid from' },
+      { name: 'quotes', description: 'Fees for a payout, signed so they cannot be changed' },
+      { name: 'payouts', description: 'Send money through the best available provider' },
+      { name: 'providers', description: 'Configured payout providers' },
+      { name: 'webhooks', description: 'Callbacks from providers' },
+      { name: 'health', description: 'Liveness' },
+    ],
     security: [{ apiKey: [] }],
     components: {
       securitySchemes: { apiKey: { type: 'http', scheme: 'bearer', description: 'An API key: fx_<id>_<secret>' } },

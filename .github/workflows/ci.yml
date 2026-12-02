@@ -32,6 +32,9 @@ jobs:
           cd "$RUNNER_TEMP"
           node "$GITHUB_WORKSPACE/dist/runtime/cli/main.js" adapter list
           node "$GITHUB_WORKSPACE/dist/runtime/api-gateway/main.js" keygen ci '*' | grep -q '"orgId":"ci"'
+      - name: Lint the OpenAPI document
+        if: matrix.node == 22
+        run: npx --yes @redocly/cli@2.86.0 lint packages/contracts/openapi.json
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
