@@ -56,13 +56,15 @@ export class PostgresRouteStore implements RouteStore {
   }
 
   async setOutcome(reference: string, provider: string, outcome: AttemptOutcome, _at: Date): Promise<RouteRecord | undefined> {
-    // Same rules as nextOutcome(): reversed and rejected are final; a reversal, or a failure after completion, is a reversal.
+    // Same rules as nextOutcome(): reversed, rejected and conflict are final; a completion after a failure is a
+    // conflict; a reversal, or a failure after completion, is a reversal.
     const { rows } = await this.pool.query(
       `update ${this.t} set updated_at = now(), attempts = (
          select jsonb_agg(
            case when a->>'provider' = $2 then a || jsonb_build_object('outcome',
              case
-               when a->>'outcome' in ('reversed', 'rejected') then a->>'outcome'
+               when a->>'outcome' in ('reversed', 'rejected', 'conflict') then a->>'outcome'
+               when a->>'outcome' = 'failed' and $3 = 'completed' then 'conflict'
                when $3 = 'reversed' then 'reversed'
                when a->>'outcome' = 'completed' and $3 = 'failed' then 'reversed'
                else $3
@@ -89,6 +91,20 @@ export class PostgresRouteStore implements RouteStore {
        order by open_at, reference
        limit $2`,
       [before, limit],
+    );
+    return rows.map(toRecord);
+  }
+
+  async listCompleted(sentAfter: Date, limit: number, afterReference?: string): Promise<RouteRecord[]> {
+    const { rows } = await this.pool.query(
+      `select reference, request_hash, attempts from ${this.t} t
+       where t.attempts @> '[{"outcome":"completed"}]'::jsonb
+         and exists (select 1 from jsonb_array_elements(t.attempts) a
+                     where a->>'outcome' = 'completed' and (a->>'at')::timestamptz >= $1)
+         and ($2::text is null or t.reference > $2)
+       order by t.reference collate "C"
+       limit $3`,
+      [sentAfter, afterReference ?? null, limit],
     );
     return rows.map(toRecord);
   }

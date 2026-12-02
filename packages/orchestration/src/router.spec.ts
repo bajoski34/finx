@@ -328,3 +328,76 @@ describe('PayoutRouter.sweep', () => {
     expect((await router.getRecord('x'))?.attempts[0].outcome).toBe('submitted');
   });
 });
+
+describe('conflicting outcomes', () => {
+  const event = (type: string, provider: string, reference = 'po-1') => ({ type, provider, data: { reference, currency: 'NGN' } });
+
+  it('flags a late success from a provider that already failed, after the payout was rerouted', async () => {
+    const conflicts: unknown[] = [];
+    const a = fakeAdapter('a');
+    const b = fakeAdapter('b');
+    const router = new PayoutRouter({
+      routes: [
+        { provider: 'a', adapter: a.adapter, currencies: ['NGN'], cost: () => 1 },
+        { provider: 'b', adapter: b.adapter, currencies: ['NGN'], cost: () => 2 },
+      ],
+      onConflict: (c) => conflicts.push(c),
+    });
+    await router.payout(req());
+    expect(await router.observe(event('events.payout.failed', 'a'))).toMatchObject({ canReroute: true });
+    expect(await router.payout(req())).toMatchObject({ status: 'submitted', provider: 'b' });
+
+    // Provider A changes its mind.
+    expect(await router.observe(event('events.payout.completed', 'a'))).toEqual({ reference: 'po-1', outcome: 'conflict', canReroute: false, conflict: true });
+    expect(conflicts).toHaveLength(1);
+    expect(await router.payout(req())).toMatchObject({ status: 'conflict', provider: 'a', reused: true });
+
+    // B completing doesn't hide the conflict, repeats don't re-alert, and nothing is resent anywhere.
+    await router.observe(event('events.payout.completed', 'b'));
+    await router.observe(event('events.payout.completed', 'a'));
+    expect(await router.payout(req())).toMatchObject({ status: 'conflict' });
+    expect(conflicts).toHaveLength(1);
+    expect(a.calls.length + b.calls.length).toBe(2);
+    expect((await router.getRecord('po-1'))?.attempts.map((x) => `${x.provider}:${x.outcome}`)).toEqual(['a:conflict', 'b:completed']);
+  });
+
+  it('flags a late success even when nothing was rerouted', async () => {
+    const only = fakeAdapter('only');
+    const router = new PayoutRouter({ routes: [{ provider: 'only', adapter: only.adapter, currencies: ['NGN'] }] });
+    await router.payout(req());
+    await router.observe(event('events.payout.failed', 'only'));
+    expect(await router.observe(event('events.payout.completed', 'only'))).toMatchObject({ outcome: 'conflict', conflict: true });
+  });
+});
+
+describe('PayoutRouter.monitorSettled', () => {
+  it('pages through completed payouts and reports returns, failures to check, and unclear states', async () => {
+    let clock = Date.parse('2026-12-02T08:00:00Z');
+    const a = fakeAdapter('a');
+    const statuses: Record<string, any> = {};
+    (a.adapter as any).getPayout = async (id: string) => {
+      if (statuses[id] instanceof Error) throw statuses[id];
+      return { id, transactionId: 't', status: statuses[id] ?? 'completed' };
+    };
+    const router = new PayoutRouter({ routes: [{ provider: 'a', adapter: a.adapter, currencies: ['NGN'] }], now: () => new Date(clock) });
+    for (const ref of ['p1', 'p2', 'p3', 'p4', 'p5']) {
+      await router.payout(req({ reference: ref }));
+      await router.resolve(ref, 'a', 'completed');
+    }
+    Object.assign(statuses, { 'a_p2': 'reversed', 'a_p3': 'failed', 'a_p4': new Error('provider down'), 'a_p5': 'pending' });
+    clock += 60 * 60 * 1000;
+
+    const first = await router.monitorSettled({ limit: 3 });
+    expect(first.results.map((r) => `${r.reference}:${r.outcome}`)).toEqual(['p1:still_completed', 'p2:reversed', 'p3:reversed']);
+    expect(first.results[1].event).toMatchObject({ type: 'events.payout.reversed', provider: 'a', data: { reference: 'p2' } });
+    const second = await router.monitorSettled({ limit: 3, cursor: first.nextCursor });
+    expect(second.results.map((r) => `${r.reference}:${r.outcome}`)).toEqual(['p4:check_failed', 'p5:needs_manual_check']);
+    expect(second.nextCursor).toBeUndefined();
+    expect((await router.getRecord('p2'))?.attempts[0].outcome).toBe('reversed');
+    expect((await router.getRecord('p4'))?.attempts[0].outcome).toBe('completed');
+
+    // Outside the window, nothing is checked.
+    clock += 30 * 24 * 60 * 60 * 1000;
+    expect((await router.monitorSettled()).results).toEqual([]);
+  });
+});

@@ -33,6 +33,8 @@ export interface ReservePayoutInput {
 
 export type SettleOutcome =
   | { action: 'posted' | 'voided' | 'reversed'; reference: string }
+  /** A completion for a payout whose money was already released: it may have been paid with money the ledger gave back. Nothing is booked; a person must reconcile it. */
+  | { action: 'conflict'; reason: 'completed_after_release'; reference: string }
   | { action: 'ignored'; reason: 'not_a_payout_event' | 'no_reference' | 'unknown_payout'; reference?: string };
 
 const COMPLETED = new Set(['events.payout.completed', 'events.transfer.completed']);
@@ -89,6 +91,7 @@ export class PayoutLedger {
     if (!entry) return { action: 'ignored', reason: 'unknown_payout', reference };
 
     if (completed) {
+      if (entry.status === 'released' || entry.status === 'expired') return { action: 'conflict', reason: 'completed_after_release', reference };
       await this.ledger.commit(entry.id);
       return { action: 'posted', reference };
     }

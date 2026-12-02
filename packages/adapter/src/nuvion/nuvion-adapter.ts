@@ -10,7 +10,7 @@ import {
   WebhookHeaders,
 } from '@finxjs/core-domain';
 import { BaseAdapter } from '../common/base-adapter';
-import { ConfigError } from '../common/errors';
+import { ConfigError, NotSentError } from '../common/errors';
 import { FetchLike, HttpClient } from '../common/http';
 import { header, nowIso, requireField, timingSafeEqualStr, unwrap, withExtras } from '../common/utils';
 import { nuvionManifest } from './manifest';
@@ -76,19 +76,34 @@ export class NuvionAdapter extends BaseAdapter {
     let counterpartyId = tx.beneficiary?.id;
     let paymentDetailId: string | undefined = opts.paymentDetailId;
 
+    // Creating the counterparty and payment details moves no money. If either fails, even by
+    // timing out, the transfer was never requested, so the payout is safe to retry or reroute.
+    // A retry may leave an unused counterparty behind at Nuvion; pass beneficiary.id and
+    // providerOptions.paymentDetailId to reuse records instead of creating them each time.
+    const step = async <T>(name: string, fn: () => Promise<T>): Promise<T> => {
+      try {
+        return await fn();
+      } catch (e) {
+        if (e instanceof ConfigError) throw e;
+        throw new NotSentError('nuvion', name, e);
+      }
+    };
+
     if (!counterpartyId) {
       const b = requireField(tx.beneficiary, 'Nuvion payouts need a beneficiary', ConfigError);
-      const cp = unwrap(await this.http.post('/counterparties', { body: counterpartyBody(b, entityId, opts) }), 'counterparty');
+      const cp = await step('creating the counterparty', async () => unwrap(await this.http.post('/counterparties', { body: counterpartyBody(b, entityId, opts) }), 'counterparty'));
       counterpartyId = cp.id;
     }
 
     if (!paymentDetailId) {
       const b = requireField(tx.beneficiary, 'Nuvion payouts need beneficiary bank/wallet details or providerOptions.paymentDetailId', ConfigError);
-      const pd = unwrap(
-        await this.http.post('/payment-details', {
-          body: paymentDetailsBody(b, counterpartyId!, tx.currency, paymentType, entityId, opts),
-        }),
-        'payment_detail',
+      const pd = await step('creating the payment details', async () =>
+        unwrap(
+          await this.http.post('/payment-details', {
+            body: paymentDetailsBody(b, counterpartyId!, tx.currency, paymentType, entityId, opts),
+          }),
+          'payment_detail',
+        ),
       );
       paymentDetailId = pd.id;
     }

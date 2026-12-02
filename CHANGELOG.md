@@ -27,6 +27,12 @@ Not on npm: run it with `docker compose up` or build it from source. It puts the
 
 ### Changes since 0.4.0 (never published)
 
+- **Conflicting outcomes are caught.** A success reported after a confirmed failure (for example a late completion from a provider after the payout was rerouted) becomes a final `conflict`: nothing is rerouted or settled automatically, `onConflict` alerts you, and the gateway shows the payout as `conflict`. `PayoutLedger.settle` returns `conflict` instead of failing when a completion arrives for released money. Found in a second external review.
+- **Returns after completion are found.** `PayoutRouter.monitorSettled()` checks payouts completed in the last 14 days for returns the provider never sent a webhook for, and books them as reversals. The gateway runs it every 6 hours.
+- **Bridge collections are no longer mistaken for payouts.** Bridge uses transfers for both; transfers are classified by where the fiat is, unclear ones are reported unclassified, and `classifyTransfer` lets you decide.
+- **Failures before the money call are safe to retry.** `NotSentError` (new) marks failures in steps that move no money (Nuvion's counterparty and payment details, Sokin's auth token), and the router treats them as refusals instead of pinning the payout as unknown.
+- `packages/contracts` drops its stale event model and hand-written API types; it holds the generated OpenAPI document and re-exports the event contract from `@finxjs/core-domain`.
+
 - **Fix: Bridge payout webhooks were not reaching the router, and returns were never booked.** Bridge emitted `events.transfer.*` while the router and gateway listen for `events.payout.*`, and returned, refunded or cancelled transfers became a generic `events.transfer.updated` that nothing handled, so a returned payout stayed "completed" in the ledger. Bridge now reports the standard payout lifecycle.
 - New `events.payout.reversed` event and `PAYOUT_EVENTS` constants in `@finxjs/core-domain`: every adapter reports payouts with the same five names and your reference. The router records a reversal as final (never rerouted), the ledger books it, the sweep reports it, and reconciliation fixes use it.
 - A shared lifecycle suite runs every adapter's signed webhooks through the inbox, router and ledger (completed, failed, cancelled, reversed, pending, duplicates), and fails when a registered adapter has no fixture.

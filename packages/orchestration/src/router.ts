@@ -27,6 +27,8 @@ export type PayoutRouteResult =
   | { status: 'unknown'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
   /** It completed and was then returned. The router won't resend it on its own: that's your decision. */
   | { status: 'reversed'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
+  /** A provider reported success after a confirmed failure. Possibly paid twice: a person must reconcile it. */
+  | { status: 'conflict'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
   /** No provider took it, or every one that did confirmed a failure: no money moved. Safe to release the reservation. */
   | { status: 'not_sent'; reference: string; attempts: Attempt[]; candidates: Candidate[]; reused: boolean };
 
@@ -40,6 +42,15 @@ export interface SweepResult {
   event?: CoreEvent & { provider: string };
   /** True when the payout failed and no provider has it now: call `payout()` again to try another. */
   canReroute?: boolean;
+  error?: string;
+}
+
+export interface SettledCheck {
+  reference: string;
+  provider: string;
+  outcome: 'still_completed' | 'reversed' | 'needs_manual_check' | 'check_failed' | 'unknown_route';
+  /** For reversed: the event that books the reversal with `PayoutLedger.settle()`. */
+  event?: CoreEvent & { provider: string };
   error?: string;
 }
 
@@ -75,11 +86,17 @@ export interface PayoutRouterOptions {
   classify?: (error: unknown, provider: string) => Classification | undefined;
   /** Called after every attempt, for logs and metrics. Never given the request. */
   onAttempt?: (attempt: Attempt & { reference: string }) => void;
+  /**
+   * Called once when an attempt becomes a conflict (success reported after a confirmed failure).
+   * Alert a person: the beneficiary may have been paid twice. Nothing is rerouted or settled for
+   * that reference automatically afterwards.
+   */
+  onConflict?: (conflict: { reference: string; provider: string; attempts: Attempt[] }) => void;
   now?: () => Date;
 }
 
 /** Outcomes that mean a provider has, or may have, the money. The reference stays with it. */
-const LIVE: AttemptOutcome[] = ['submitted', 'unknown', 'completed', 'reversed'];
+const LIVE: AttemptOutcome[] = ['submitted', 'unknown', 'completed', 'reversed', 'conflict'];
 
 /**
  * Sends each payout through the best available provider and fails over safely.
@@ -150,7 +167,8 @@ export class PayoutRouter {
 
     try {
       const attempts = [...acquired.record.attempts];
-      const live = [...attempts].reverse().find((a) => LIVE.includes(a.outcome));
+      // A conflict anywhere on the reference outranks every other outcome: it needs a person.
+      const live = attempts.find((a) => a.outcome === 'conflict') ?? [...attempts].reverse().find((a) => LIVE.includes(a.outcome));
       if (live) return fromAttempt(reference, live, attempts, true);
 
       const currency = request.currency.toUpperCase();
@@ -192,7 +210,7 @@ export class PayoutRouter {
    * the payout can now be sent elsewhere (no provider has it, and an untried route supports the
    * currency). Pass events from `@finxjs/webhooks` (they carry `provider`).
    */
-  async observe(event: CoreEvent & { provider?: string }): Promise<{ reference?: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
+  async observe(event: CoreEvent & { provider?: string }): Promise<{ reference?: string; outcome?: AttemptOutcome; canReroute: boolean; conflict?: boolean; ignored?: string }> {
     const incoming: IncomingOutcome | undefined =
       event.type === PAYOUT_EVENTS.completed ? 'completed'
       : event.type === PAYOUT_EVENTS.failed || event.type === PAYOUT_EVENTS.cancelled ? 'failed'
@@ -205,7 +223,12 @@ export class PayoutRouter {
   }
 
   /** Record what happened, e.g. after checking an "unknown" payout on the provider's dashboard. */
-  async resolve(reference: string, provider: string, outcome: IncomingOutcome, currency?: string): Promise<{ reference: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
+  async resolve(
+    reference: string,
+    provider: string,
+    outcome: IncomingOutcome,
+    currency?: string,
+  ): Promise<{ reference: string; outcome?: AttemptOutcome; canReroute: boolean; conflict?: boolean; ignored?: string }> {
     const before = (await this.store.get(reference))?.attempts.find((a) => a.provider === provider)?.outcome;
     const record = await this.store.setOutcome(reference, provider, outcome, this.now());
     if (!record) return { reference, canReroute: false, ignored: 'unknown_reference_or_provider' };
@@ -222,7 +245,63 @@ export class PayoutRouter {
     const cur = currency?.toUpperCase();
     // Free to reroute, and somewhere left to send it (circuits and limits are checked by payout()).
     const elsewhere = this.routes.some((r) => r.enabled !== false && !tried.has(r.provider) && (!cur || r.currencies.some((c) => c.toUpperCase() === cur)));
+    if (now === 'conflict') {
+      if (before !== 'conflict') this.o.onConflict?.({ reference, provider, attempts: record.attempts });
+      return { reference, outcome: now, canReroute: false, conflict: true };
+    }
     return { reference, outcome: now, canReroute: elsewhere && record.attempts.every((a) => !LIVE.includes(a.outcome)) };
+  }
+
+  /**
+   * Look for returns on payouts that already completed. Some providers send no webhook when a
+   * completed payout comes back (a closed account, a bank recall), so a payout the ledger has
+   * committed can quietly be undone at the provider. This asks the provider about every payout
+   * completed in the last `withinMs` (default 14 days) and records any return as a reversal, with
+   * the event that books it. Run it on a schedule, e.g. a few times a day, paging with `cursor`.
+   */
+  async monitorSettled(
+    options: { withinMs?: number; limit?: number; cursor?: string; lookup?: PayoutLookup } = {},
+  ): Promise<{ results: SettledCheck[]; nextCursor?: string }> {
+    const limit = options.limit ?? 200;
+    const since = new Date(this.now().getTime() - (options.withinMs ?? 14 * 24 * 60 * 60 * 1000));
+    const records = await this.store.listCompleted(since, limit, options.cursor);
+    const results: SettledCheck[] = [];
+    for (const record of records) {
+      const attempt = record.attempts.find((a) => a.outcome === 'completed')!;
+      const base = { reference: record.reference, provider: attempt.provider };
+      const route = this.routes.find((r) => r.provider === attempt.provider);
+      if (!route) {
+        results.push({ ...base, outcome: 'unknown_route' });
+        continue;
+      }
+      let status: 'completed' | 'failed' | 'reversed' | 'pending' | undefined;
+      try {
+        if (attempt.providerPayoutId) status = fromPayoutStatus((await route.adapter.getPayout(attempt.providerPayoutId)).status);
+        else if (options.lookup) status = await options.lookup({ reference: record.reference, provider: route.provider, adapter: route.adapter });
+        else {
+          results.push({ ...base, outcome: 'needs_manual_check' });
+          continue;
+        }
+      } catch (e) {
+        results.push({ ...base, outcome: 'check_failed', error: (e as Error)?.message?.slice(0, 300) ?? String(e) });
+        continue;
+      }
+      if (status === 'completed') {
+        results.push({ ...base, outcome: 'still_completed' });
+      } else if (status === 'reversed' || status === 'failed') {
+        // A completed payout that now reads as failed or returned has come back.
+        await this.resolve(record.reference, route.provider, 'reversed');
+        results.push({
+          ...base,
+          outcome: 'reversed',
+          event: { type: PAYOUT_EVENTS.reversed, provider: route.provider, id: `monitor:${record.reference}:${route.provider}:reversed`, data: { reference: record.reference } },
+        });
+      } else {
+        // Back to pending after completing is not a state we understand: let a person look.
+        results.push({ ...base, outcome: 'needs_manual_check' });
+      }
+    }
+    return { results, ...(records.length === limit ? { nextCursor: records[records.length - 1].reference } : {}) };
   }
 
   /**
@@ -314,6 +393,7 @@ function fromAttempt(reference: string, a: Attempt, attempts: Attempt[], reused:
     return { status: a.outcome, reference, provider: a.provider, ...(a.providerPayoutId ? { providerPayoutId: a.providerPayoutId } : {}), attempts, reused };
   }
   if (a.outcome === 'unknown') return { status: 'unknown', reference, provider: a.provider, attempts, reused };
+  if (a.outcome === 'conflict') return { status: 'conflict', reference, provider: a.provider, attempts, reused };
   return { status: 'reversed', reference, provider: a.provider, attempts, reused };
 }
 

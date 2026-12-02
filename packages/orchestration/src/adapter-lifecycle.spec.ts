@@ -48,7 +48,11 @@ const fixtures: Record<string, Fixture> = {
     },
     payload: (o, reference) => {
       const state = { completed: 'payment_processed', failed: 'error', cancelled: 'canceled', reversed: 'returned', pending: 'payment_submitted' }[o];
-      return { event_id: `wh_${o}`, event_category: 'transfer', event_object: { id: 'tr_1', state, client_reference_id: reference, amount: '10.00', currency: 'usd' } };
+      return {
+        event_id: `wh_${o}`,
+        event_category: 'transfer',
+        event_object: { id: 'tr_1', state, client_reference_id: reference, amount: '10.00', currency: 'usd', source: { payment_rail: 'bridge_wallet' }, destination: { payment_rail: 'ach' } },
+      };
     },
   },
   nuvion: {
@@ -141,7 +145,14 @@ describe.each(Object.keys(fixtures))('%s payout lifecycle', (key) => {
       now += 60 * 60 * 1000;
       for (const r of await router.sweep()) if (r.event) await payouts.settle(r.event);
     };
-    return { deliver, state, sweepLater };
+    const monitorLater = async (status: string) => {
+      providerStatus = status;
+      now += 24 * 60 * 60 * 1000;
+      const { results } = await router.monitorSettled();
+      for (const r of results) if (r.event) await payouts.settle(r.event);
+      return results;
+    };
+    return { deliver, state, sweepLater, monitorLater };
   }
 
   const has = (o: Outcome) => f.payload(o, 'po-1') !== null;
@@ -201,9 +212,25 @@ describe.each(Object.keys(fixtures))('%s payout lifecycle', (key) => {
     });
   }
 
-  it('the sweep reports a reversal as a reversal', async () => {
+  it('the sweep releases a payout the provider reports as reversed before any completion was recorded', async () => {
     const w = await world();
     await w.sweepLater('reversed');
-    expect(await w.state()).toMatchObject({ entry: 'released', attempt: 'reversed', balance: { available: 10_000n } });
+    expect(await w.state()).toMatchObject({ entry: 'released', reversal: false, attempt: 'reversed', balance: { available: 10_000n } });
+  });
+
+  it('the settled monitor books a return the provider never sent a webhook for: submitted, completed, committed, returned, reversed', async () => {
+    const w = await world();
+    // Completed, by webhook where the provider's webhooks can be matched, otherwise by the sweep.
+    if (viaWebhook && has('completed')) await w.deliver('completed');
+    else await w.sweepLater('completed');
+    expect(await w.state()).toMatchObject({ entry: 'committed', reversal: false, attempt: 'completed', balance: { posted: 6_000n } });
+
+    // A day later the provider shows it returned, and says nothing.
+    expect((await w.monitorLater('reversed')).map((r) => r.outcome)).toEqual(['reversed']);
+    expect(await w.state()).toMatchObject({ entry: 'committed', reversal: true, attempt: 'reversed', balance: { posted: 10_000n, available: 10_000n } });
+
+    // Checked again: booked once, and no longer monitored.
+    expect((await w.monitorLater('reversed')).length).toBe(0);
+    expect((await w.state()).balance).toMatchObject({ posted: 10_000n });
   });
 });

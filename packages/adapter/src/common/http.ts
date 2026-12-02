@@ -1,4 +1,4 @@
-import { ProviderError } from './errors';
+import { ConfigError, NotSentError, ProviderError } from './errors';
 import { assertSecureUrl } from './utils';
 
 export type FetchLike = (input: string, init?: {
@@ -67,12 +67,22 @@ export class HttpClient {
     return this.request<T>('POST', path, options);
   }
 
+  /** A failure to get credentials happens before anything is sent: say so, so callers can retry safely. */
+  private async authHeaders(): Promise<Record<string, string>> {
+    try {
+      return await this.#opts.authHeaders();
+    } catch (e) {
+      if (e instanceof NotSentError || e instanceof ConfigError) throw e;
+      throw new NotSentError(this.#opts.provider, 'authentication', e);
+    }
+  }
+
   async request<T = any>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
     const url = this.buildUrl(path, options.query);
     const headers: Record<string, string> = {
       Accept: 'application/json',
       ...this.#opts.defaultHeaders,
-      ...(await this.#opts.authHeaders()),
+      ...(await this.authHeaders()),
       ...options.headers,
     };
     if (options.body !== undefined) headers['Content-Type'] = 'application/json';

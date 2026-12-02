@@ -70,6 +70,34 @@ export function routeStoreConformance(name: string, h: { make(): Promise<RouteSt
       expect(mine(await store.listOpen(at(200), 100))).toEqual(['early', 'mid', 'late']);
     });
 
+    it('turns a success after a confirmed failure into a final conflict', async () => {
+      await store.acquire(p + 'r', 'H', 60_000, t0);
+      await store.appendAttempt(p + 'r', attempt('a'));
+      await store.setOutcome(p + 'r', 'a', 'failed', at(1));
+      expect((await store.setOutcome(p + 'r', 'a', 'completed', at(2)))?.attempts[0].outcome).toBe('conflict');
+      for (const o of ['completed', 'failed', 'reversed'] as const) {
+        expect((await store.setOutcome(p + 'r', 'a', o, at(3)))?.attempts[0].outcome).toBe('conflict');
+      }
+    });
+
+    it('lists completed payouts in reference order, from a cursor', async () => {
+      const add = async (ref: string, sent: Date, outcome?: 'completed' | 'failed') => {
+        await store.acquire(p + ref, 'H', 60_000, sent);
+        await store.appendAttempt(p + ref, { provider: 'a', outcome: 'submitted', at: sent.toISOString() });
+        if (outcome) await store.setOutcome(p + ref, 'a', outcome, sent);
+        await store.release(p + ref);
+      };
+      await add('c', at(100), 'completed');
+      await add('a', at(100), 'completed');
+      await add('b', at(100), 'failed');
+      await add('d', at(100));
+      await add('old', at(1), 'completed');
+      const mine = (rs: { reference: string }[]) => rs.map((r) => r.reference).filter((r) => r.startsWith(p)).map((r) => r.slice(p.length));
+      expect(mine(await store.listCompleted(at(50), 100))).toEqual(['a', 'c']);
+      expect(mine(await store.listCompleted(at(0), 100))).toEqual(['a', 'c', 'old']);
+      expect(mine(await store.listCompleted(at(50), 100, p + 'a'))).toEqual(['c']);
+    });
+
     it('lets exactly one of many racing callers hold a reference', async () => {
       const results = await Promise.all(Array.from({ length: 20 }, () => store.acquire(p + 'race', 'H', 60_000, t0)));
       expect(results.filter((r) => r.state === 'acquired')).toHaveLength(1);

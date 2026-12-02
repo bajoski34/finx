@@ -23,6 +23,12 @@ export interface BridgeConfig {
   customerId?: string;
   webhookPublicKey?: string;
   webhookToleranceMs?: number;
+  /**
+   * Says whether a Bridge transfer is one of your payouts or a collection. Bridge uses transfers for
+   * both, and its webhooks don't say which call created one. The default goes by where the fiat is
+   * (see `bridgeTransferDirection`); return undefined to leave a transfer unclassified.
+   */
+  classifyTransfer?: (transfer: any) => TransferDirection | undefined;
   fetch?: FetchLike;
   timeoutMs?: number;
 }
@@ -33,6 +39,28 @@ const BASE_URLS = {
 };
 
 const STABLECOINS = new Set(['usdc', 'usdt', 'pyusd', 'eurc', 'usdb', 'dai']);
+
+/** Bank rails at Bridge. Every other rail is a blockchain or a Bridge wallet. */
+const FIAT_RAILS = new Set(['ach', 'ach_push', 'ach_same_day', 'wire', 'sepa', 'swift', 'spei', 'faster_payments', 'pix', 'bre_b', 'co_bank_transfer']);
+const CRYPTO_RAILS = new Set(['bridge_wallet', 'ethereum', 'solana', 'polygon', 'base', 'arbitrum', 'avalanche_c_chain', 'optimism', 'stellar', 'tron', 'tempo']);
+
+export type TransferDirection = 'payout' | 'collection';
+
+/**
+ * Which way a Bridge transfer moves money, from its source and destination rails:
+ * - from a Bridge wallet, or crypto out to a bank: a payout
+ * - from a bank in to crypto or a wallet: a collection
+ * - anything else (crypto to crypto from outside, bank to bank, a rail not listed): undefined, so
+ *   the transfer is reported unclassified and nothing settles automatically.
+ */
+export function bridgeTransferDirection(transfer: any): TransferDirection | undefined {
+  const src = String(transfer?.source?.payment_rail ?? '');
+  const dst = String(transfer?.destination?.payment_rail ?? '');
+  if (src === 'bridge_wallet') return 'payout';
+  if (CRYPTO_RAILS.has(src) && FIAT_RAILS.has(dst)) return 'payout';
+  if (FIAT_RAILS.has(src) && CRYPTO_RAILS.has(dst)) return 'collection';
+  return undefined;
+}
 
 /**
  * Bridge (bridge.xyz) adapter.
@@ -226,26 +254,29 @@ export class BridgeAdapter extends BaseAdapter {
     const base = { id: event?.event_id, provider: 'bridge', raw: event };
 
     if (category === 'transfer') {
-      // Bridge transfers are what createPayout creates, so they report the standard payout lifecycle.
+      // Bridge uses transfers for payouts and collections alike: report each in its own lifecycle,
+      // and leave the ones whose direction isn't clear unclassified.
       const status = mapTransferState(obj.state);
-      const type =
-        status === 'completed' ? PAYOUT_EVENTS.completed
-        : status === 'failed' ? PAYOUT_EVENTS.failed
-        : status === 'cancelled' ? PAYOUT_EVENTS.cancelled
-        : status === 'reversed' ? PAYOUT_EVENTS.reversed
-        : PAYOUT_EVENTS.pending;
-      return {
-        ...base,
-        type,
-        data: {
-          payout_id: obj.id,
-          transfer_id: obj.id,
-          state: obj.state,
-          amount: obj.amount,
-          currency: obj.currency,
-          reference: obj.client_reference_id,
-        },
-      };
+      const direction = (this.#config.classifyTransfer ?? bridgeTransferDirection)(obj);
+      const data = { transfer_id: obj.id, state: obj.state, amount: obj.amount, currency: obj.currency, reference: obj.client_reference_id };
+      if (direction === 'payout') {
+        const type =
+          status === 'completed' ? PAYOUT_EVENTS.completed
+          : status === 'failed' ? PAYOUT_EVENTS.failed
+          : status === 'cancelled' ? PAYOUT_EVENTS.cancelled
+          : status === 'reversed' ? PAYOUT_EVENTS.reversed
+          : PAYOUT_EVENTS.pending;
+        return { ...base, type, data: { payout_id: obj.id, ...data } };
+      }
+      if (direction === 'collection') {
+        const type =
+          status === 'completed' ? 'events.payment.succeeded'
+          : status === 'failed' || status === 'cancelled' ? 'events.payment.failed'
+          : status === 'reversed' ? 'events.payment.refunded'
+          : 'events.payment.pending';
+        return { ...base, type, data: { payment_id: obj.id, ...data } };
+      }
+      return { ...base, type: `events.bridge.transfer.${String(obj.state ?? 'unknown').replace(/[^a-z0-9_]/gi, '_')}`, data };
     }
 
     if (category === 'virtual_account.activity' && obj.type === 'funds_received') {

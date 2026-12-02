@@ -110,3 +110,21 @@ describe('PayoutLedger', () => {
     await expect(payouts.reserve({ reference: 'r', fromAccountId: 'w', amount: 1, currency: 'NGN', fee: 1 })).rejects.toBeInstanceOf(LedgerError);
   });
 });
+
+describe('completion after the money was released', () => {
+  it('books nothing and reports a conflict instead of failing', async () => {
+    const ledger = new Ledger(new MemoryLedgerStore());
+    await ledger.openAccounts([
+      { id: 'w', currency: 'NGN', type: 'liability', noOverdraft: true },
+      { id: 'float:NGN', currency: 'NGN', type: 'asset' },
+    ]);
+    await ledger.record({ id: 'dep', legs: [{ debit: 'float:NGN', credit: 'w', amount: 1_000 }] });
+    const payouts = new PayoutLedger(ledger, { floatAccount: (c) => `float:${c}` });
+    await payouts.reserve({ reference: 'r', fromAccountId: 'w', amount: 400, currency: 'NGN' });
+    expect(await payouts.settle({ type: 'events.payout.failed', data: { reference: 'r' } })).toMatchObject({ action: 'voided' });
+    expect(await payouts.settle({ type: 'events.payout.completed', data: { reference: 'r' } })).toEqual({ action: 'conflict', reason: 'completed_after_release', reference: 'r' });
+    expect((await ledger.getEntry('payout:r'))?.status).toBe('released');
+    expect(await ledger.balance('w')).toMatchObject({ posted: 1_000n, available: 1_000n });
+  });
+});
+

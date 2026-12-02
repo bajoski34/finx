@@ -213,6 +213,13 @@ export class GatewayService {
     const record = await this.d.records.get(id);
     const seen = await this.d.router.observe(event);
 
+    // A success after a confirmed failure: possibly paid twice, or paid with money already released.
+    // Book nothing; hold the payout for a person.
+    if (seen.conflict) {
+      if (record) await this.d.records.update(id, { state: 'conflict', reason: 'provider_reported_success_after_failure' }, this.now());
+      return { action: 'conflict', reference: id };
+    }
+
     // Not paid (failed or cancelled), and another provider can take it: keep the money held and resend.
     // Never for a reversal: that money went out once already.
     if ((event.type === PAYOUT_EVENTS.failed || event.type === PAYOUT_EVENTS.cancelled) && seen.canReroute && record) {
@@ -223,9 +230,13 @@ export class GatewayService {
       }
     }
     const settled = await this.d.payouts.settle({ ...event, data: { ...event.data, reference: id } });
-    if (record && settled.action !== 'ignored') {
+    // Book what really happened, but a payout under review stays under review.
+    if (record && settled.action !== 'ignored' && record.state !== 'conflict') {
       const state: PayoutState =
-        settled.action === 'posted' ? 'completed' : settled.action === 'reversed' || event.type === PAYOUT_EVENTS.reversed ? 'reversed' : 'failed';
+        settled.action === 'conflict' ? 'conflict'
+        : settled.action === 'posted' ? 'completed'
+        : settled.action === 'reversed' || event.type === PAYOUT_EVENTS.reversed ? 'reversed'
+        : 'failed';
       await this.d.records.update(id, { state, ...(event.provider ? { provider: event.provider } : {}) }, this.now());
     }
     return { action: settled.action, reference: id };
@@ -236,6 +247,27 @@ export class GatewayService {
     const results = await this.d.router.sweep(options);
     for (const r of results) if (r.event) await this.handlePayoutEvent(r.event);
     return results;
+  }
+
+  /**
+   * Check payouts completed in the last `withinMs` for returns the provider never sent a webhook
+   * for, and book each one. Pages through everything, `pageSize` at a time.
+   */
+  async monitorSettled(options: { withinMs?: number; pageSize?: number } = {}): Promise<{ checked: number; reversed: number; needsAttention: number }> {
+    const counts = { checked: 0, reversed: 0, needsAttention: 0 };
+    let cursor: string | undefined;
+    do {
+      const page = await this.d.router.monitorSettled({ withinMs: options.withinMs, limit: options.pageSize ?? 200, cursor });
+      for (const r of page.results) {
+        counts.checked++;
+        if (r.event) {
+          await this.handlePayoutEvent(r.event);
+          counts.reversed++;
+        } else if (r.outcome !== 'still_completed') counts.needsAttention++;
+      }
+      cursor = page.nextCursor;
+    } while (cursor);
+    return counts;
   }
 
   private async afterRouting(id: string, routed: PayoutRouteResult): Promise<PayoutRecord> {

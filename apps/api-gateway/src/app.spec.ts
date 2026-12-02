@@ -137,6 +137,43 @@ describe('payouts', () => {
     expect((await h.call('GET', '/v1/accounts/wallet-1')).body).toEqual({ id: 'wallet-1', currency: 'NGN', posted: 600_000, available: 600_000, pending_out: 0 });
   });
 
+  it('holds a payout for review when a provider reports success after failing it', async () => {
+    await fundedAccount();
+    h.cheap.respond(refuse(429));
+    await h.call('POST', '/v1/payouts', { body: payout() });
+    const webhook = (status: string) =>
+      fetch(`${h.base}/webhooks/flutterwave`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'verif-hash': 'whsec' },
+        body: JSON.stringify({ event: 'transfer.completed', data: { id: 901, status, reference: 'acme_po-1', amount: 4000, currency: 'NGN' } }),
+      });
+    await webhook('FAILED');
+    await h.inbox.process(); // rerouted to backup
+    await webhook('SUCCESSFUL'); // Flutterwave changes its mind
+    await h.inbox.process();
+    expect((await h.call('GET', '/v1/payouts/po-1')).body).toMatchObject({ status: 'conflict', reason: 'provider_reported_success_after_failure' });
+    expect((await h.call('GET', '/v1/accounts/wallet-1')).body).toMatchObject({ posted: 1_000_000, available: 600_000 }); // nothing booked twice
+
+    // The backup's own completion is booked once, and the payout stays under review.
+    await h.service.handlePayoutEvent({ type: 'events.payout.completed', provider: 'backup', data: { reference: 'acme_po-1', currency: 'NGN' } });
+    expect((await h.call('GET', '/v1/payouts/po-1')).body.status).toBe('conflict');
+    expect((await h.call('GET', '/v1/accounts/wallet-1')).body).toMatchObject({ posted: 600_000, available: 600_000 });
+    expect((await h.call('POST', '/v1/payouts', { body: payout() })).body.status).toBe('conflict');
+    expect(h.backup.calls).toHaveLength(1);
+  });
+
+  it('books a return found by the settled monitor', async () => {
+    await fundedAccount();
+    await h.call('POST', '/v1/payouts', { body: payout() }); // cheap takes it
+    await h.service.handlePayoutEvent({ type: 'events.payout.completed', provider: 'cheap', data: { reference: 'acme_po-1', currency: 'NGN' } });
+    expect((await h.call('GET', '/v1/accounts/wallet-1')).body).toMatchObject({ posted: 600_000 });
+    (h.cheap.adapter as any).getPayout = async (id: string) => ({ id, transactionId: 't', status: 'reversed' });
+    expect(await h.service.monitorSettled()).toEqual({ checked: 1, reversed: 1, needsAttention: 0 });
+    expect((await h.call('GET', '/v1/payouts/po-1')).body.status).toBe('reversed');
+    expect((await h.call('GET', '/v1/accounts/wallet-1')).body).toMatchObject({ posted: 1_000_000, available: 1_000_000 });
+    expect(await h.service.monitorSettled()).toEqual({ checked: 0, reversed: 0, needsAttention: 0 });
+  });
+
   it('lists providers without exposing configuration', async () => {
     expect((await h.call('GET', '/v1/providers')).body).toEqual({
       data: [

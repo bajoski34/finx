@@ -156,9 +156,16 @@ export async function buildFromEnv(env: Env, deps: { pgPool?: any } = {}): Promi
         sweeping = service.sweep({ olderThanMs: Number(env['FINX_SWEEP_AFTER_MS'] ?? 15 * 60_000) }).catch(() => undefined);
       }, every);
       timer.unref?.();
+      // Returns after completion, which some providers never send a webhook for.
+      let monitoring: Promise<unknown> = Promise.resolve();
+      const monitor = setInterval(() => {
+        monitoring = service.monitorSettled({ withinMs: Number(env['FINX_MONITOR_WINDOW_DAYS'] ?? 14) * 24 * 60 * 60 * 1000 }).catch(() => undefined);
+      }, Number(env['FINX_MONITOR_INTERVAL_MS'] ?? 6 * 60 * 60 * 1000));
+      monitor.unref?.();
       return async () => {
         clearInterval(timer);
-        await Promise.all([stopInbox(), sweeping]);
+        clearInterval(monitor);
+        await Promise.all([stopInbox(), sweeping, monitoring]);
       };
     },
     async close() {
