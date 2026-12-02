@@ -159,6 +159,26 @@ inbox.start();
 
 For your own API, `@finxjs/idempotency` gives each `Idempotency-Key` one response: retries replay it, a reused key with a different body is refused. Both packages, and the TigerBeetle driver's metadata, can live in Postgres, so Finx works the same on one server or twenty. See [packages/webhooks](packages/webhooks/README.md) and [packages/idempotency](packages/idempotency/README.md).
 
+### Route and fail over: never pay twice
+
+`@finxjs/orchestration` sends each payout through the cheapest (or most reliable) provider that supports the currency, country and amount, and moves on only when a provider definitely refused. A timeout or a 5xx means "unknown", so the payout stays with that provider instead of risking a second payment elsewhere. Every reference remembers where it went, retries return the earlier result, and a confirmed failure webhook lets the next `payout()` call try another provider. Circuit breakers per provider and currency keep traffic away from a corridor that's down.
+
+```ts
+import { PayoutRouter } from '@finxjs/orchestration';
+
+const router = new PayoutRouter({
+  strategy: 'cheapest',
+  routes: [
+    { provider: 'flutterwave', adapter: flw, currencies: ['NGN', 'KES'], cost: (r) => 1_000 },
+    { provider: 'nuvion', adapter: nuvion, currencies: ['NGN', 'GBP'], maxAmount: 50_000_000 },
+  ],
+});
+const result = await router.payout({ reference: 'inv-42', amount: 400_000, currency: 'NGN', beneficiary });
+// 'submitted' | 'unknown' | 'not_sent' (no money moved) ...; router.plan(request) explains the choice
+```
+
+See [packages/orchestration](packages/orchestration/README.md).
+
 Or from the terminal:
 
 ```bash
@@ -212,6 +232,10 @@ flowchart TB
         inbox --> workers
     end
     workers -->|settle| payoutl
+
+    router["@finxjs/orchestration<br/>routing, failover, circuit breakers"]
+    router -->|createPayout| registry
+    workers -->|observe| router
     inbox -->|verifyWebhook, mapWebhook| registry
 
     core["@finxjs/core-domain<br/>RailAdapter contract, types"]
@@ -228,16 +252,17 @@ flowchart TB
     gateway -.-> payoutl
     gateway -.-> pricing
     gateway -.-> inbox
+    gateway -.-> router
     adapters -.->|implements| core
     common --> providers
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers built
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers,router built
     class gateway,jeeves,tele stub
 ```
 
-Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the ledger, the inbox or the idempotency service yet.
+Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the router, the ledger, the inbox or the idempotency service yet.
 
 **A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint. The inbox checks the signature against the raw body with `verifyWebhook`, turns the payload into a Finx event such as `events.payout.completed` with `mapWebhook`, and stores it once. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
 
@@ -256,7 +281,8 @@ packages/
   contracts/       OpenAPI + event schemas
   ledger/          @finxjs/ledger: double-entry, two-phase, memory/Postgres/TigerBeetle
   pricing/         @finxjs/pricing: plans, fees, FX markup, signed quotes
-  orchestration/ plugins/   (roadmap)
+  orchestration/   @finxjs/orchestration: payout routing, safe failover, circuit breakers
+  plugins/         (roadmap)
 ```
 
 Each adapter implements the same contract:
@@ -305,7 +331,9 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] Double-entry ledger with Postgres and TigerBeetle drivers
 - [x] Pricing: fees, FX markup and signed quotes, held atomically in the ledger
 - [x] Webhook inbox with deduplication, and shared Postgres storage
-- [ ] Routing and failover between providers, sagas for multi-step flows
+- [x] Routing and safe failover between providers, with circuit breakers
+- [ ] Reconciliation: match provider settlement reports against the ledger
+- [ ] Sagas for multi-step flows (collect, convert, pay out)
 - [ ] Python and PHP clients for the API gateway
 
 ## License

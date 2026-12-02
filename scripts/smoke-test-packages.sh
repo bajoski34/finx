@@ -8,10 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" "$ROOT/dist/packages/webhooks" "$ROOT/dist/packages/idempotency" --pack-destination "$WORK" --loglevel=warn >/dev/null
+npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" "$ROOT/dist/packages/webhooks" "$ROOT/dist/packages/idempotency" "$ROOT/dist/packages/orchestration" --pack-destination "$WORK" --loglevel=warn >/dev/null
 cd "$WORK"
 npm init -y >/dev/null
-npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz ./finxjs-webhooks-*.tgz ./finxjs-idempotency-*.tgz >/dev/null
+npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz ./finxjs-webhooks-*.tgz ./finxjs-idempotency-*.tgz ./finxjs-orchestration-*.tgz >/dev/null
 
 node -e "
 const f = require('@finxjs/adapters');
@@ -63,6 +63,16 @@ const { IdempotencyService } = require('@finxjs/idempotency');
   await s.storeResponse(k, { statusCode: 201, headers: {}, body: { ok: true }, createdAt: '' });
   if ((await s.checkIdempotency(k)).statusCode !== 201) throw new Error('idempotency replay broken');
   console.log('idempotency ok');
+})();
+"
+node -e "
+const { PayoutRouter } = require('@finxjs/orchestration');
+const { createAdapter } = require('@finxjs/adapters');
+(async () => {
+  const r = new PayoutRouter({ routes: [{ provider: 'sandbox', adapter: createAdapter('sandbox'), currencies: ['NGN'] }] });
+  const res = await r.payout({ reference: 'r1', amount: 100, currency: 'NGN' });
+  if (res.status !== 'submitted' || !(await r.payout({ reference: 'r1', amount: 100, currency: 'NGN' })).reused) throw new Error('orchestration broken');
+  console.log('orchestration ok');
 })();
 "
 node check.mjs

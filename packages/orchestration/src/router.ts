@@ -1,0 +1,250 @@
+import * as crypto from 'node:crypto';
+import { CoreEvent, PayoutRequest } from '@finxjs/core-domain';
+import { classifyPayoutError, Classification } from './classify';
+import { CircuitState, HealthOptions, HealthTracker } from './health';
+import { MemoryRouteStore } from './stores/memory';
+import { Attempt, AttemptOutcome, PayoutRoute, RouteRecord, RouteStore } from './types';
+
+export type RoutingStrategy = 'cheapest' | 'reliable' | 'priority';
+
+export interface Candidate {
+  provider: string;
+  eligible: boolean;
+  /** Why the route can't be used, when it can't. */
+  reason?: 'disabled' | 'currency' | 'country' | 'below_min' | 'above_max' | 'already_tried' | 'circuit_open' | 'low_success_rate' | 'cost_error';
+  cost?: bigint;
+  successRate: number;
+  samples: number;
+  circuit: CircuitState;
+  priority: number;
+}
+
+export type PayoutRouteResult =
+  /** A provider has it. Wait for the webhook. */
+  | { status: 'submitted' | 'completed'; reference: string; provider: string; providerPayoutId?: string; attempts: Attempt[]; reused: boolean }
+  /** A provider may have it. Do not resend elsewhere: confirm with that provider, then call resolve(). */
+  | { status: 'unknown'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
+  /** It completed and was then returned. The router won't resend it on its own: that's your decision. */
+  | { status: 'reversed'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
+  /** No provider took it, or every one that did confirmed a failure: no money moved. Safe to release the reservation. */
+  | { status: 'not_sent'; reference: string; attempts: Attempt[]; candidates: Candidate[]; reused: boolean };
+
+export type RoutingErrorCode = 'reference_required' | 'in_progress' | 'reference_reused' | 'invalid_route';
+
+export class RoutingError extends Error {
+  constructor(
+    readonly code: RoutingErrorCode,
+    message: string,
+    readonly reference?: string,
+  ) {
+    super(message);
+    this.name = 'RoutingError';
+  }
+}
+
+export interface PayoutRouterOptions {
+  routes: PayoutRoute[];
+  /** Default "cheapest": lowest cost first, then highest success rate, then priority. */
+  strategy?: RoutingStrategy | ((a: Candidate, b: Candidate) => number);
+  store?: RouteStore;
+  health?: HealthTracker | HealthOptions;
+  /** Skip corridors whose success rate is below this, once they have enough samples. Default 0 (off). */
+  minSuccessRate?: number;
+  /** Providers tried per `payout()` call. Default 3. */
+  maxAttempts?: number;
+  /** How long one `payout()` call holds its reference. Default 10 minutes. */
+  leaseMs?: number;
+  /** Override how a thrown error is classified. Return undefined to use the default. */
+  classify?: (error: unknown, provider: string) => Classification | undefined;
+  /** Called after every attempt, for logs and metrics. Never given the request. */
+  onAttempt?: (attempt: Attempt & { reference: string }) => void;
+  now?: () => Date;
+}
+
+/** Outcomes that mean a provider has, or may have, the money. The reference stays with it. */
+const LIVE: AttemptOutcome[] = ['submitted', 'unknown', 'completed', 'reversed'];
+
+/**
+ * Sends each payout through the best available provider and fails over safely.
+ *
+ * The rule that keeps money safe: the router only moves on to another provider when the current
+ * one definitely did not take the payout. A timeout, network error or 5xx is "unknown", and the
+ * reference stays pinned to that provider until a webhook or `resolve()` says what happened.
+ * A confirmed failure (webhook) frees the reference, and calling `payout()` again with the same
+ * request tries the next provider.
+ */
+export class PayoutRouter {
+  readonly health: HealthTracker;
+  private readonly store: RouteStore;
+  private readonly routes: PayoutRoute[];
+  private readonly o: PayoutRouterOptions;
+
+  constructor(options: PayoutRouterOptions) {
+    const seen = new Set<string>();
+    for (const r of options.routes) {
+      if (!r.provider || seen.has(r.provider)) throw new RoutingError('invalid_route', `route names must be unique and non-empty: "${r.provider}"`);
+      if (!r.currencies?.length) throw new RoutingError('invalid_route', `route ${r.provider} needs at least one currency`);
+      seen.add(r.provider);
+    }
+    this.o = options;
+    this.routes = options.routes;
+    this.store = options.store ?? new MemoryRouteStore();
+    this.health = options.health instanceof HealthTracker ? options.health : new HealthTracker({ now: () => this.now().getTime(), ...options.health });
+  }
+
+  /** Rank every route for this payout and say why any can't be used. Calls no provider. */
+  plan(request: PayoutRequest, options: { exclude?: Iterable<string> } = {}): Candidate[] {
+    const exclude = new Set(options.exclude ?? []);
+    const currency = request.currency?.toUpperCase();
+    const country = request.beneficiary?.country?.toUpperCase();
+    const candidates = this.routes.map((r): Candidate => {
+      const h = this.health.get(r.provider, currency);
+      const c: Candidate = { provider: r.provider, eligible: true, successRate: h.successRate, samples: h.samples, circuit: h.circuit, priority: r.priority ?? 100 };
+      const fail = (reason: Candidate['reason']) => ({ ...c, eligible: false, reason });
+      if (r.enabled === false) return fail('disabled');
+      if (!r.currencies.map((x) => x.toUpperCase()).includes(currency)) return fail('currency');
+      if (r.countries && (!country || !r.countries.map((x) => x.toUpperCase()).includes(country))) return fail('country');
+      if (r.minAmount !== undefined && request.amount < r.minAmount) return fail('below_min');
+      if (r.maxAmount !== undefined && request.amount > r.maxAmount) return fail('above_max');
+      if (exclude.has(r.provider)) return fail('already_tried');
+      if (h.circuit === 'open') return fail('circuit_open');
+      const min = this.o.minSuccessRate ?? 0;
+      if (min > 0 && h.samples >= 10 && h.successRate < min) return fail('low_success_rate');
+      if (r.cost) {
+        try {
+          c.cost = BigInt(r.cost(request));
+        } catch {
+          return fail('cost_error');
+        }
+      }
+      return c;
+    });
+    const eligible = candidates.filter((c) => c.eligible).sort(this.comparator());
+    return [...eligible, ...candidates.filter((c) => !c.eligible)];
+  }
+
+  /** Route a payout. Safe to call again with the same request: it never pays twice. */
+  async payout(request: PayoutRequest): Promise<PayoutRouteResult> {
+    const reference = request.reference;
+    if (!reference) throw new RoutingError('reference_required', 'routed payouts need a reference: it is what makes retries and failover safe');
+    const acquired = await this.store.acquire(reference, requestHash(request), this.o.leaseMs ?? 10 * 60 * 1000, this.now());
+    if (acquired.state === 'busy') throw new RoutingError('in_progress', 'this reference is being routed right now', reference);
+    if (acquired.state === 'mismatch') throw new RoutingError('reference_reused', 'this reference was used for a different payout', reference);
+
+    try {
+      const attempts = [...acquired.record.attempts];
+      const live = [...attempts].reverse().find((a) => LIVE.includes(a.outcome));
+      if (live) return fromAttempt(reference, live, attempts, true);
+
+      const currency = request.currency.toUpperCase();
+      const max = this.o.maxAttempts ?? 3;
+      let tried = 0;
+      for (const candidate of this.plan(request, { exclude: attempts.map((a) => a.provider) })) {
+        if (!candidate.eligible || tried >= max) break;
+        if (!this.health.allow(candidate.provider, currency)) continue;
+        const route = this.routes.find((r) => r.provider === candidate.provider)!;
+        tried++;
+
+        let attempt: Attempt;
+        try {
+          const prepared = route.prepare ? route.prepare(request) : request;
+          const ref = await route.adapter.createPayout({ ...prepared, reference, amount: request.amount, currency: request.currency });
+          const outcome: AttemptOutcome = ref.status === 'failed' || ref.status === 'cancelled' ? 'failed' : ref.status === 'completed' ? 'completed' : 'submitted';
+          attempt = { provider: route.provider, outcome, at: this.now().toISOString(), ...(ref.id ? { providerPayoutId: ref.id } : {}) };
+          this.health.record(route.provider, currency, outcome !== 'failed');
+        } catch (error) {
+          const c = this.o.classify?.(error, route.provider) ?? classifyPayoutError(error);
+          attempt = { provider: route.provider, outcome: c.kind, at: this.now().toISOString(), error: c.message, ...(c.status !== undefined ? { status: c.status } : {}) };
+          if (c.countsAgainstHealth) this.health.record(route.provider, currency, false);
+        }
+
+        await this.store.appendAttempt(reference, attempt);
+        attempts.push(attempt);
+        this.o.onAttempt?.({ ...attempt, reference });
+        if (LIVE.includes(attempt.outcome)) return fromAttempt(reference, attempt, attempts, false);
+      }
+
+      return { status: 'not_sent', reference, attempts, candidates: this.plan(request, { exclude: attempts.map((a) => a.provider) }), reused: false };
+    } finally {
+      await this.store.release(reference);
+    }
+  }
+
+  /**
+   * Feed a payout webhook back in. Updates the attempt and the provider's health, and says whether
+   * the payout can now be sent elsewhere. Pass events from `@finxjs/webhooks` (they carry `provider`).
+   */
+  async observe(event: CoreEvent & { provider?: string }): Promise<{ reference?: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
+    const incoming: AttemptOutcome | undefined =
+      event.type === 'events.payout.completed' ? 'completed' : event.type === 'events.payout.failed' || event.type === 'events.payout.cancelled' ? 'failed' : undefined;
+    if (!incoming) return { canReroute: false, ignored: 'not_a_final_payout_event' };
+    const reference = event.data?.reference;
+    if (!reference || !event.provider) return { canReroute: false, ignored: 'no_reference_or_provider' };
+    return this.resolve(reference, event.provider, incoming, event.data?.currency);
+  }
+
+  /** Record what happened, e.g. after checking an "unknown" payout on the provider's dashboard. */
+  async resolve(reference: string, provider: string, outcome: 'completed' | 'failed', currency?: string): Promise<{ reference: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
+    const before = (await this.store.get(reference))?.attempts.find((a) => a.provider === provider)?.outcome;
+    const record = await this.store.setOutcome(reference, provider, outcome, this.now());
+    if (!record) return { reference, canReroute: false, ignored: 'unknown_reference_or_provider' };
+    const now = record.attempts.find((a) => a.provider === provider)!.outcome;
+    // Each payout counts once. Accepted payouts were counted as successes when submitted, and
+    // unknown ones as failures, so only a change of verdict is recorded.
+    if (currency && before !== now) {
+      const cur = currency.toUpperCase();
+      if (before === 'submitted' && now === 'failed') this.health.amendToFailure(provider, cur);
+      if (before === 'unknown' && now === 'completed') this.health.record(provider, cur, true);
+    }
+    return { reference, outcome: now, canReroute: record.attempts.every((a) => !LIVE.includes(a.outcome)) };
+  }
+
+  getRecord(reference: string): Promise<RouteRecord | undefined> {
+    return this.store.get(reference);
+  }
+
+  private comparator(): (a: Candidate, b: Candidate) => number {
+    const s = this.o.strategy ?? 'cheapest';
+    if (typeof s === 'function') return s;
+    const byCost = (a: Candidate, b: Candidate) => (a.cost === undefined ? (b.cost === undefined ? 0 : 1) : b.cost === undefined ? -1 : a.cost < b.cost ? -1 : a.cost > b.cost ? 1 : 0);
+    const byRate = (a: Candidate, b: Candidate) => b.successRate - a.successRate;
+    const byPriority = (a: Candidate, b: Candidate) => a.priority - b.priority;
+    const chain = (...fs: ((a: Candidate, b: Candidate) => number)[]) => (a: Candidate, b: Candidate) => {
+      for (const f of fs) {
+        const r = f(a, b);
+        if (r !== 0) return r;
+      }
+      return 0;
+    };
+    if (s === 'reliable') return chain(byRate, byCost, byPriority);
+    if (s === 'priority') return chain(byPriority, byCost);
+    return chain(byCost, byRate, byPriority);
+  }
+
+  private now(): Date {
+    return (this.o.now ?? (() => new Date()))();
+  }
+}
+
+function fromAttempt(reference: string, a: Attempt, attempts: Attempt[], reused: boolean): PayoutRouteResult {
+  if (a.outcome === 'submitted' || a.outcome === 'completed') {
+    return { status: a.outcome, reference, provider: a.provider, ...(a.providerPayoutId ? { providerPayoutId: a.providerPayoutId } : {}), attempts, reused };
+  }
+  if (a.outcome === 'unknown') return { status: 'unknown', reference, provider: a.provider, attempts, reused };
+  return { status: 'reversed', reference, provider: a.provider, attempts, reused };
+}
+
+/** Fingerprint of what must not change between retries of one reference. */
+export function requestHash(r: PayoutRequest): string {
+  return crypto.createHash('sha256').update(canonical({ amount: r.amount, currency: r.currency.toUpperCase(), beneficiary: r.beneficiary ?? null })).digest('hex');
+}
+
+function canonical(v: unknown): string {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'null';
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  return `{${Object.keys(v as object)
+    .filter((k) => (v as Record<string, unknown>)[k] !== undefined)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`)
+    .join(',')}}`;
+}

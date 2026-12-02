@@ -1,0 +1,43 @@
+{
+  "name": "@finxjs/orchestration",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Payout routing and failover for Finx: pick the cheapest or most reliable provider, fail over only when a provider definitely refused, never pay twice, and learn from webhooks with per-corridor circuit breakers.",
+  "keywords": [
+    "payments",
+    "payouts",
+    "routing",
+    "failover",
+    "circuit-breaker",
+    "orchestration",
+    "fintech",
+    "multi-provider"
+  ],
+  "license": "ISC",
+  "author": "Abraham Olaobaju",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/orchestration"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@finxjs/core-domain": "0.4.0"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

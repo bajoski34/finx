@@ -65,6 +65,6 @@ jobs:
         env:
           FINX_TEST_PG_URL: postgres://finx:finx@localhost:5432/finx_test
           FINX_TEST_TB_ADDRESS: '127.0.0.1:3000'
-        run: npx nx run-many -t test -p ledger webhooks idempotency --skip-nx-cache
+        run: npx nx run-many -t test -p ledger webhooks idempotency orchestration --skip-nx-cache
       - if: failure()
         run: cat tb/log.txt || true
