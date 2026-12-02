@@ -1,4 +1,4 @@
-import { PayoutRequest } from '@finxjs/core-domain';
+import { PAYOUT_EVENTS, PayoutRequest } from '@finxjs/core-domain';
 import { createAdapter } from '@finxjs/adapters';
 import { IdempotencyService, MemoryIdempotencyStore, PostgresIdempotencyStore } from '@finxjs/idempotency';
 import { Ledger, MemoryLedgerStore, PayoutLedger, PostgresLedgerStore } from '@finxjs/ledger';
@@ -128,9 +128,9 @@ export async function buildFromEnv(env: Env, deps: { pgPool?: any } = {}): Promi
     ...(pricingOptions ? { pricing: new Pricing(pricingOptions), quoteSecret: env['FINX_QUOTE_SECRET'] } : {}),
   });
   const inbox = new WebhookInbox({ adapters: Object.fromEntries(adapters), store: inboxStore });
-  inbox.on('events.payout.completed', (e) => service.handlePayoutEvent(e).then(() => undefined));
-  inbox.on('events.payout.failed', (e) => service.handlePayoutEvent(e).then(() => undefined));
-  inbox.on('events.payout.cancelled', (e) => service.handlePayoutEvent(e).then(() => undefined));
+  for (const type of [PAYOUT_EVENTS.completed, PAYOUT_EVENTS.failed, PAYOUT_EVENTS.cancelled, PAYOUT_EVENTS.reversed]) {
+    inbox.on(type, (e) => service.handlePayoutEvent(e).then(() => undefined));
+  }
 
   const options: GatewayOptions = {
     service,

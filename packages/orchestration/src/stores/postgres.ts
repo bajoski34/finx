@@ -56,13 +56,14 @@ export class PostgresRouteStore implements RouteStore {
   }
 
   async setOutcome(reference: string, provider: string, outcome: AttemptOutcome, _at: Date): Promise<RouteRecord | undefined> {
-    // Same rules as nextOutcome(): reversed and rejected are final, failed after completed is a reversal.
+    // Same rules as nextOutcome(): reversed and rejected are final; a reversal, or a failure after completion, is a reversal.
     const { rows } = await this.pool.query(
       `update ${this.t} set updated_at = now(), attempts = (
          select jsonb_agg(
            case when a->>'provider' = $2 then a || jsonb_build_object('outcome',
              case
                when a->>'outcome' in ('reversed', 'rejected') then a->>'outcome'
+               when $3 = 'reversed' then 'reversed'
                when a->>'outcome' = 'completed' and $3 = 'failed' then 'reversed'
                else $3
              end)

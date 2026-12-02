@@ -123,13 +123,19 @@ export class SokinAdapter extends BaseAdapter {
     return Boolean(received) && timingSafeEqualStr(key, received!);
   }
 
+  /**
+   * Sokin's instruction events carry Sokin's own ids, not the reference you sent (it goes to Sokin as
+   * `idempotencyKey`), and Sokin's docs don't yet describe a field that echoes it. So these events have
+   * no `data.reference`: the router and ledger can't match them, and safely ignore them. Sokin payouts
+   * are settled by `PayoutRouter.sweep()`, which looks each one up with `getPayout`.
+   */
   mapWebhook(event: any): CoreEvent {
     const type: string = event?.notificationType ?? event?.eventType ?? event?.type ?? 'unknown';
     const base = { id: event?.id ?? event?.notificationId, provider: 'sokin', raw: event };
     const t = type.toLowerCase();
 
     if (t.includes('instruction') && t.includes('processed')) {
-      return { ...base, type: 'events.payout.completed', data: { payout_id: event.instruction_reference, reference: event.instruction_reference } };
+      return { ...base, type: 'events.payout.completed', data: { payout_id: event.instruction_reference } };
     }
     if (t.includes('instruction') && t.includes('reject')) {
       return { ...base, type: 'events.payout.failed', data: { payout_id: event.instruction_reference ?? event.instruction_request_reference, reason: event.reason } };

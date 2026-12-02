@@ -46,7 +46,7 @@ export interface Finding {
   row?: SettlementRow;
   ledger?: { status: string; amount?: bigint; currency?: string };
   /** For fixable findings: the event that brings the ledger up to date. */
-  fix?: { type: 'events.payout.completed' | 'events.payout.failed'; provider: string; id: string; data: { reference: string } };
+  fix?: { type: 'events.payout.completed' | 'events.payout.failed' | 'events.payout.reversed'; provider: string; id: string; data: { reference: string } };
 }
 
 export interface ReconcileResult {
@@ -66,7 +66,7 @@ export interface LedgerLike {
 /** The parts of `PayoutRouter` reconciliation reads (and, for fixes, writes). */
 export interface RouterLike {
   getRecord(reference: string): Promise<{ attempts: { provider: string; outcome: string }[] } | undefined>;
-  resolve?(reference: string, provider: string, outcome: 'completed' | 'failed', currency?: string): Promise<{ canReroute: boolean }>;
+  resolve?(reference: string, provider: string, outcome: 'completed' | 'failed' | 'reversed', currency?: string): Promise<{ canReroute: boolean }>;
 }
 
 /** The parts of `PayoutLedger` used to apply fixes. */

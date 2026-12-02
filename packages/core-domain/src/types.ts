@@ -302,6 +302,23 @@ export type VARef = {
     raw?: unknown;
 }
 
+/**
+ * The payout lifecycle every adapter reports in, whatever the provider calls it.
+ * `data.reference` must be the reference passed to `createPayout`, so the router and ledger can find the payout.
+ * - pending: accepted or in progress; nothing to settle yet
+ * - completed: the beneficiary was paid
+ * - failed / cancelled: not paid, and the money never left
+ * - reversed: paid, then returned (or refunded) to you
+ */
+export const PAYOUT_EVENTS = {
+    pending: 'events.payout.pending',
+    completed: 'events.payout.completed',
+    failed: 'events.payout.failed',
+    cancelled: 'events.payout.cancelled',
+    reversed: 'events.payout.reversed',
+} as const;
+export type PayoutEventType = (typeof PAYOUT_EVENTS)[keyof typeof PAYOUT_EVENTS];
+
 export type CoreEvent = {
     type: string;
     data: any;

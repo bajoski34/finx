@@ -79,9 +79,11 @@ const outcome = await payouts.settle(flw.mapWebhook(JSON.parse(rawBody)));
 
 | Webhook | Ledger action |
 |---|---|
-| `events.payout.completed`, `events.transfer.completed` | Commit the reservation |
-| `events.payout.failed` / `cancelled`, `events.transfer.failed` | Release the reservation |
-| A failure after a completed payout (a return) | Record a reversal that puts the money back. The fee is kept unless `refundFeeOnReversal` |
+| `events.payout.completed` | Commit the reservation |
+| `events.payout.failed` / `cancelled` | Release the reservation |
+| `events.payout.reversed`, or a failure after the payout completed | Record a reversal that puts the money back. The fee is kept unless `refundFeeOnReversal`. A reversal of a payout still reserved releases it |
+
+`events.transfer.completed` and `events.transfer.failed` (emitted by Finx 0.4 and earlier) are still understood.
 
 Duplicate webhooks are harmless: each action is idempotent.
 

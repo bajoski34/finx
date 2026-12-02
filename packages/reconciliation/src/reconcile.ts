@@ -89,7 +89,7 @@ export async function reconcilePayouts(options: ReconcileOptions): Promise<Recon
     }
 
     const reversed = entry.status === 'committed' && (await options.ledger.getEntry(`${entryId(reference)}:reversal`)) !== undefined;
-    const fix = (outcome: 'completed' | 'failed') => ({ type: `events.payout.${outcome}` as const, provider, id: `recon:${provider}:${reference}:${outcome}`, data: { reference } });
+    const fix = (outcome: 'completed' | 'failed' | 'reversed') => ({ type: `events.payout.${outcome}` as const, provider, id: `recon:${provider}:${reference}:${outcome}`, data: { reference } });
 
     switch (row.status) {
       case 'completed':
@@ -100,7 +100,7 @@ export async function reconcilePayouts(options: ReconcileOptions): Promise<Recon
       case 'failed':
       case 'reversed':
         if (entry.status === 'released' || entry.status === 'expired' || reversed) add({ reference, kind: 'matched', row, ledger, detail: 'Not paid on both sides.' });
-        else if (entry.status === 'pending' || entry.status === 'committed') add({ reference, kind: 'ledger_behind', row, ledger, fix: fix('failed'), detail: `${provider} reports ${reference} as ${row.status}; the ledger still has it as ${entry.status}.` });
+        else if (entry.status === 'pending' || entry.status === 'committed') add({ reference, kind: 'ledger_behind', row, ledger, fix: fix(row.status === 'reversed' ? 'reversed' : 'failed'), detail: `${provider} reports ${reference} as ${row.status}; the ledger still has it as ${entry.status}.` });
         else add({ reference, kind: 'amount_mismatch', row, ledger, detail: `Unexpected ledger state ${entry.status} for ${reference}.` });
         break;
       default:
@@ -123,7 +123,7 @@ export async function reconcilePayouts(options: ReconcileOptions): Promise<Recon
 }
 
 export interface ApplyFixesResult {
-  applied: { reference: string; outcome: 'completed' | 'failed' }[];
+  applied: { reference: string; outcome: 'completed' | 'failed' | 'reversed' }[];
   /** Failed payouts that another provider could still take: call `router.payout()` instead. */
   reroutable: string[];
 }
@@ -138,7 +138,7 @@ export async function applyFixes(result: ReconcileResult, deps: { payouts: Payou
   const out: ApplyFixesResult = { applied: [], reroutable: [] };
   for (const f of result.findings) {
     if (f.kind !== 'ledger_behind' || !f.fix) continue;
-    const outcome = f.fix.type === 'events.payout.completed' ? 'completed' : 'failed';
+    const outcome = f.fix.type === 'events.payout.completed' ? 'completed' : f.fix.type === 'events.payout.reversed' ? 'reversed' : 'failed';
     if (deps.router?.resolve) {
       const r = await deps.router.resolve(f.reference, f.provider, outcome, f.row?.currency);
       // Only reroute a payout that was still reserved: a committed one already left the wallet.

@@ -1,8 +1,9 @@
 import * as crypto from 'node:crypto';
-import { CoreEvent, PayoutRequest, PayoutStatus, RailAdapter } from '@finxjs/core-domain';
+import { CoreEvent, PAYOUT_EVENTS, PayoutRequest, PayoutStatus, RailAdapter } from '@finxjs/core-domain';
 import { classifyPayoutError, Classification } from './classify';
 import { CircuitState, HealthOptions, HealthTracker } from './health';
 import { MemoryRouteStore } from './stores/memory';
+import { IncomingOutcome } from './outcome';
 import { Attempt, AttemptOutcome, PayoutRoute, RouteRecord, RouteStore } from './types';
 
 export type RoutingStrategy = 'cheapest' | 'reliable' | 'priority';
@@ -29,7 +30,7 @@ export type PayoutRouteResult =
   /** No provider took it, or every one that did confirmed a failure: no money moved. Safe to release the reservation. */
   | { status: 'not_sent'; reference: string; attempts: Attempt[]; candidates: Candidate[]; reused: boolean };
 
-export type SweepOutcome = 'completed' | 'failed' | 'still_pending' | 'needs_manual_check' | 'check_failed' | 'unknown_route';
+export type SweepOutcome = 'completed' | 'failed' | 'reversed' | 'still_pending' | 'needs_manual_check' | 'check_failed' | 'unknown_route';
 
 export interface SweepResult {
   reference: string;
@@ -43,7 +44,7 @@ export interface SweepResult {
 }
 
 /** Ask a provider what happened to a payout you have no provider id for. */
-export type PayoutLookup = (input: { reference: string; provider: string; adapter: RailAdapter }) => Promise<'completed' | 'failed' | 'pending' | undefined>;
+export type PayoutLookup = (input: { reference: string; provider: string; adapter: RailAdapter }) => Promise<'completed' | 'failed' | 'reversed' | 'pending' | undefined>;
 
 export type RoutingErrorCode = 'reference_required' | 'in_progress' | 'reference_reused' | 'invalid_route';
 
@@ -192,8 +193,11 @@ export class PayoutRouter {
    * currency). Pass events from `@finxjs/webhooks` (they carry `provider`).
    */
   async observe(event: CoreEvent & { provider?: string }): Promise<{ reference?: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
-    const incoming: AttemptOutcome | undefined =
-      event.type === 'events.payout.completed' ? 'completed' : event.type === 'events.payout.failed' || event.type === 'events.payout.cancelled' ? 'failed' : undefined;
+    const incoming: IncomingOutcome | undefined =
+      event.type === PAYOUT_EVENTS.completed ? 'completed'
+      : event.type === PAYOUT_EVENTS.failed || event.type === PAYOUT_EVENTS.cancelled ? 'failed'
+      : event.type === PAYOUT_EVENTS.reversed ? 'reversed'
+      : undefined;
     if (!incoming) return { canReroute: false, ignored: 'not_a_final_payout_event' };
     const reference = event.data?.reference;
     if (!reference || !event.provider) return { canReroute: false, ignored: 'no_reference_or_provider' };
@@ -201,7 +205,7 @@ export class PayoutRouter {
   }
 
   /** Record what happened, e.g. after checking an "unknown" payout on the provider's dashboard. */
-  async resolve(reference: string, provider: string, outcome: 'completed' | 'failed', currency?: string): Promise<{ reference: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
+  async resolve(reference: string, provider: string, outcome: IncomingOutcome, currency?: string): Promise<{ reference: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
     const before = (await this.store.get(reference))?.attempts.find((a) => a.provider === provider)?.outcome;
     const record = await this.store.setOutcome(reference, provider, outcome, this.now());
     if (!record) return { reference, canReroute: false, ignored: 'unknown_reference_or_provider' };
@@ -210,7 +214,8 @@ export class PayoutRouter {
     // unknown ones as failures, so only a change of verdict is recorded.
     if (currency && before !== now) {
       const cur = currency.toUpperCase();
-      if (before === 'submitted' && now === 'failed') this.health.amendToFailure(provider, cur);
+      // A payout counted as a success when accepted (or completed) that then failed or came back.
+      if ((before === 'submitted' || before === 'completed') && (now === 'failed' || now === 'reversed')) this.health.amendToFailure(provider, cur);
       if (before === 'unknown' && now === 'completed') this.health.record(provider, cur, true);
     }
     const tried = new Set(record.attempts.map((a) => a.provider));
@@ -238,7 +243,7 @@ export class PayoutRouter {
         results.push({ ...base, outcome: 'unknown_route' });
         continue;
       }
-      let status: 'completed' | 'failed' | 'pending' | undefined;
+      let status: 'completed' | 'failed' | 'reversed' | 'pending' | undefined;
       try {
         if (attempt.providerPayoutId) {
           status = fromPayoutStatus((await route.adapter.getPayout(attempt.providerPayoutId)).status);
@@ -252,7 +257,7 @@ export class PayoutRouter {
         results.push({ ...base, outcome: 'check_failed', error: (e as Error)?.message?.slice(0, 300) ?? String(e) });
         continue;
       }
-      if (status !== 'completed' && status !== 'failed') {
+      if (status !== 'completed' && status !== 'failed' && status !== 'reversed') {
         results.push({ ...base, outcome: status === 'pending' ? 'still_pending' : 'needs_manual_check' });
         continue;
       }
@@ -312,16 +317,31 @@ function fromAttempt(reference: string, a: Attempt, attempts: Attempt[], reused:
   return { status: 'reversed', reference, provider: a.provider, attempts, reused };
 }
 
-function fromPayoutStatus(s: PayoutStatus | undefined): 'completed' | 'failed' | 'pending' | undefined {
+function fromPayoutStatus(s: PayoutStatus | undefined): 'completed' | 'failed' | 'reversed' | 'pending' | undefined {
   if (s === 'completed') return 'completed';
-  if (s === 'failed' || s === 'cancelled' || s === 'reversed') return 'failed';
+  if (s === 'reversed') return 'reversed';
+  if (s === 'failed' || s === 'cancelled') return 'failed';
   if (s === 'pending' || s === 'processing') return 'pending';
   return undefined;
 }
 
-/** Fingerprint of what must not change between retries of one reference. */
+/**
+ * Fingerprint of what must not change between retries of one reference: who is paid, how much,
+ * from which account, and the provider-specific options. Narration and metadata may change.
+ */
 export function requestHash(r: PayoutRequest): string {
-  return crypto.createHash('sha256').update(canonical({ amount: r.amount, currency: r.currency.toUpperCase(), beneficiary: r.beneficiary ?? null })).digest('hex');
+  return crypto
+    .createHash('sha256')
+    .update(
+      canonical({
+        amount: r.amount,
+        currency: r.currency.toUpperCase(),
+        beneficiary: r.beneficiary ?? null,
+        sourceAccountId: r.sourceAccountId ?? null,
+        providerOptions: r.providerOptions ?? null,
+      }),
+    )
+    .digest('hex');
 }
 
 function canonical(v: unknown): string {

@@ -151,6 +151,8 @@ describe('PayoutRouter.payout', () => {
     await router.payout(req());
     await expect(router.payout(req({ amount: 999_999 }))).rejects.toMatchObject({ code: 'reference_reused' });
     await expect(router.payout(req({ beneficiary: { country: 'NG', bank: { bankCode: '058', accountNumber: '1111111111' } } }))).rejects.toMatchObject({ code: 'reference_reused' });
+    await expect(router.payout(req({ sourceAccountId: 'other-wallet' }))).rejects.toMatchObject({ code: 'reference_reused' });
+    await expect(router.payout(req({ providerOptions: { purposeOfPayment: 'salary' } }))).rejects.toMatchObject({ code: 'reference_reused' });
     // Key order and narration don't matter.
     expect((await router.payout({ narration: 'x', currency: 'ngn', amount: 500_000, reference: 'po-1', beneficiary: { bank: { accountNumber: '0690000040', bankCode: '044' }, country: 'NG' } })).reused).toBe(true);
   });
