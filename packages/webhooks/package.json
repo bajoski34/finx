@@ -1,6 +1,6 @@
 {
   "name": "@finxjs/webhooks",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "commonjs",
   "main": "./src/index.js",
   "types": "./src/index.d.ts",
@@ -33,7 +33,7 @@
     "node": ">=18"
   },
   "dependencies": {
-    "@finxjs/core-domain": "0.4.0"
+    "@finxjs/core-domain": "0.5.0"
   },
   "files": [
     "src",
