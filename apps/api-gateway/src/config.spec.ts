@@ -31,7 +31,9 @@ describe('config', () => {
 describe('API keys', () => {
   it('stores only a hash, and checks secret, format and tampering', async () => {
     const { token, record } = await createApiKey('acme', ['payouts:read']);
-    expect(JSON.stringify(record)).not.toContain(token.split('_')[2]);
+    const secret = token.slice(`fx_${record.id}_`.length); // the secret itself may contain "_"
+    expect(secret.length).toBe(43);
+    expect(JSON.stringify(record)).not.toContain(secret);
     const auth = new ApiKeyAuthenticator([record]);
     expect(await auth.authenticate(`Bearer ${token}`)).toEqual({ keyId: record.id, orgId: 'acme', scopes: ['payouts:read'] });
     expect(await auth.authenticate(`Bearer ${token.slice(0, -1)}${token.endsWith('A') ? 'B' : 'A'}`)).toBeUndefined();
