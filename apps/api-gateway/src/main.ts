@@ -1,45 +1,38 @@
-import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import fastify from 'fastify';
-import { environment } from './environments/environment';
+import { createGateway } from './app';
+import { createApiKey, Scope } from './auth';
+import { buildFromEnv } from './config';
 
-async function bootstrap() {
-  const app: FastifyInstance = fastify({
-    logger: true
-  });
-
-  // Health check endpoint
-  app.get('/health', async (request: FastifyRequest, reply: FastifyReply) => {
-    reply.send({ 
-      status: 'ok', 
-      service: 'finx-api-gateway',
-      version: '0.1.0',
-      environment: environment.production ? 'production' : 'development'
-    });
-  });
-
-  // Payment endpoints placeholder
-  app.register(async function (fastify) {
-    fastify.post('/api/v1/payment-intents', async (request, reply) => {
-      reply.send({ message: 'Payment intents endpoint - TODO' });
-    });
-
-    fastify.post('/api/v1/payouts', async (request, reply) => {
-      reply.send({ message: 'Payouts endpoint - TODO' });
-    });
-
-    fastify.post('/api/v1/virtual-accounts', async (request, reply) => {
-      reply.send({ message: 'Virtual accounts endpoint - TODO' });
-    });
-  });
-
-  try {
-    const port = environment.port || 3000;
-    await app.listen({ port, host: '0.0.0.0' });
-    console.log(`🚀 API Gateway running on port ${port}`);
-  } catch (err) {
-    (app.log as any).error(err);
-    process.exit(1);
+async function keygen(args: string[]) {
+  const [orgId, scopes = '*'] = args;
+  if (!orgId) {
+    console.error('usage: main.js keygen <orgId> [scope,scope,...]');
+    process.exit(2);
   }
+  const { token, record } = await createApiKey(orgId, scopes.split(',') as Scope[]);
+  console.log(`API key (shown once, give it to ${orgId}):\n  ${token}\n\nAdd this record to FINX_API_KEYS:\n  ${JSON.stringify(record)}`);
 }
 
-bootstrap();
+async function serve() {
+  const built = await buildFromEnv(process.env);
+  const app = await createGateway(built.options);
+  if (built.storage === 'memory') app.log.warn('using in-memory storage: everything is lost on restart. Set DATABASE_URL.');
+  const stopWorkers = process.env['FINX_WORKERS'] === 'false' ? async () => undefined : built.startWorkers();
+
+  const shutdown = async (signal: string) => {
+    app.log.info({ signal }, 'shutting down');
+    await app.close();
+    await stopWorkers();
+    await built.close();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  await app.listen({ port: Number(process.env['PORT'] ?? 3000), host: process.env['HOST'] ?? '0.0.0.0' });
+}
+
+const [command, ...rest] = process.argv.slice(2);
+(command === 'keygen' ? keygen(rest) : serve()).catch((e) => {
+  console.error(e instanceof Error ? e.message : e);
+  process.exit(1);
+});

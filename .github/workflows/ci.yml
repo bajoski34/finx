@@ -25,10 +25,17 @@ jobs:
       - run: npm ci
       - run: npm run ci
       - run: ./scripts/smoke-test-packages.sh
+      - name: Package the apps and run them outside the monorepo
+        run: |
+          ./scripts/package-app.sh cli commander
+          ./scripts/package-app.sh api-gateway fastify @fastify/helmet @fastify/rate-limit pg
+          cd "$RUNNER_TEMP"
+          node "$GITHUB_WORKSPACE/dist/runtime/cli/main.js" adapter list
+          node "$GITHUB_WORKSPACE/dist/runtime/api-gateway/main.js" keygen ci '*' | grep -q '"orgId":"ci"'
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
-  # The ledger's conformance suite against a real Postgres and a real TigerBeetle cluster.
+  # Every storage driver against a real Postgres and a real TigerBeetle cluster.
   ledger-integration:
     runs-on: ubuntu-latest
     services:
@@ -65,6 +72,25 @@ jobs:
         env:
           FINX_TEST_PG_URL: postgres://finx:finx@localhost:5432/finx_test
           FINX_TEST_TB_ADDRESS: '127.0.0.1:3000'
-        run: npx nx run-many -t test -p ledger webhooks idempotency orchestration --skip-nx-cache
+        run: npx nx run-many -t test -p ledger webhooks idempotency orchestration reconciliation api-gateway --skip-nx-cache
       - if: failure()
         run: cat tb/log.txt || true
+
+  # The gateway image builds, starts as a non-root user and answers health checks.
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t finx-gateway:ci .
+      - name: Run it
+        run: |
+          RECORD=$(docker run --rm finx-gateway:ci node main.js keygen ci '*' | tail -1 | sed 's/^ *//')
+          docker run -d --name gw -p 3000:3000 -e NODE_ENV=development -e FINX_API_KEYS="[$RECORD]" \
+            -e FINX_PROVIDERS='[{"provider":"sandbox","currencies":["NGN"],"config":{"delayMs":0}}]' finx-gateway:ci
+          for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
+          test "$(docker exec gw id -u)" != "0"
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:3000/v1/providers)" = "401"
+      - if: failure()
+        run: docker logs gw || true

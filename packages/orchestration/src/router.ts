@@ -267,6 +267,16 @@ export class PayoutRouter {
     return results;
   }
 
+  /** The configured routes, without adapters or cost functions: safe to show to API clients. */
+  describeRoutes(): { provider: string; currencies: string[]; countries?: string[]; enabled: boolean }[] {
+    return this.routes.map((r) => ({
+      provider: r.provider,
+      currencies: r.currencies.map((c) => c.toUpperCase()),
+      ...(r.countries ? { countries: r.countries.map((c) => c.toUpperCase()) } : {}),
+      enabled: r.enabled !== false,
+    }));
+  }
+
   getRecord(reference: string): Promise<RouteRecord | undefined> {
     return this.store.get(reference);
   }

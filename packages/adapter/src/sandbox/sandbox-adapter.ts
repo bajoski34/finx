@@ -18,18 +18,24 @@ import {
 export interface SandboxConfig {
   /** The sandbox accepts every webhook as genuine, so it refuses to start in production unless you opt in. */
   allowInProduction?: boolean;
+  /** Simulated latency per call, in ms. Default 500. */
+  delayMs?: number;
 }
 
 export class SandboxAdapter implements RailAdapter {
   key = 'sandbox';
 
   constructor(config: SandboxConfig = {}) {
+    if (config.delayMs !== undefined) {
+      if (!Number.isFinite(config.delayMs) || config.delayMs < 0 || config.delayMs > 60_000) throw new Error('delayMs must be between 0 and 60000');
+      this.mockDelay = config.delayMs;
+    }
     if (process.env['NODE_ENV'] === 'production' && !config.allowInProduction) {
       throw new Error('The sandbox adapter accepts unsigned webhooks and must not run in production (NODE_ENV=production).');
     }
   }
 
-  private mockDelay = 5000; // 5 second delay to simulate API calls.
+  private mockDelay = 500; // simulated API latency; set with `delayMs`
 
   async health(): Promise<{ status: 'up' | 'down'; latencyMs: number }> {
     const start = Date.now();

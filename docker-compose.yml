@@ -1,0 +1,36 @@
+# Local Finx: the API gateway and Postgres.
+#
+#   cp .env.example .env            # then add an API key record (see below) and provider keys
+#   docker compose run --rm gateway node main.js keygen acme '*'
+#   docker compose up
+#
+# The sandbox provider is configured by default, so you can try payouts without provider accounts.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: finx
+      POSTGRES_PASSWORD: finx
+      POSTGRES_DB: finx
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U finx']
+      interval: 5s
+      retries: 10
+
+  gateway:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:3000:3000'
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://finx:finx@postgres:5432/finx
+      # The sandbox refuses to start in production; this local stack opts in on purpose.
+      NODE_ENV: development
+
+volumes:
+  pgdata:
