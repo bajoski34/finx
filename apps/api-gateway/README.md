@@ -37,13 +37,14 @@ FINX_API_KEYS='[...]' FINX_PROVIDERS='[...]' DATABASE_URL=postgres://... node di
 
 Amounts are integers in minor units. Every `POST` under `/v1` needs an `Idempotency-Key` header: a retry with the same key and body gets the same response (with `Idempotent-Replayed: true`), and the same key with a different body is refused. Errors always look like `{"error": {"code": "insufficient_funds", "message": "..."}}`.
 
-A payout's `reference` is unique within your organisation. Sending it again never pays twice: you get the payout as it stands. Statuses:
+A payout's `reference` is unique within your organisation. Sending it again never sends it again: you get the payout as it stands. Statuses:
 
 | Status | Meaning |
 | --- | --- |
 | `submitted` | A provider has it; the webhook will finish it |
 | `unknown` | A provider may have it (timeout or 5xx). The gateway won't send it elsewhere; the sweep asks the provider |
-| `completed` / `failed` / `reversed` | Final. Failed payouts are rerouted to another provider first when one can take them |
+| `completed` / `failed` / `reversed` | Final. Failed payouts are rerouted to another provider first when one can take them. Completed payouts are checked for returns for 14 days |
+| `conflict` | A provider reported success after confirming a failure, so the beneficiary may have been paid twice. Nothing more happens automatically: reconcile it with the providers |
 | `not_sent` | No provider took it; the money is back in the account |
 | `declined` | Not enough available funds; fund the account and send the same reference again |
 
@@ -59,6 +60,7 @@ A payout's `reference` is unique within your organisation. Sending it again neve
 | `FINX_RATE_LIMIT_PER_MINUTE` | no | Per API key, else per IP. Default 600 |
 | `FINX_TRUST_PROXY` | no | `true` behind a load balancer, so rate limits see client IPs |
 | `FINX_SWEEP_INTERVAL_MS`, `FINX_SWEEP_AFTER_MS` | no | How often to look for stuck payouts (5 min) and how old they must be (15 min) |
+| `FINX_MONITOR_INTERVAL_MS`, `FINX_MONITOR_WINDOW_DAYS` | no | How often to check completed payouts for returns that came without a webhook (6 hours), and how far back (14 days) |
 | `FINX_WORKERS` | no | `false` to run an API-only instance; run workers elsewhere |
 | `PORT`, `HOST`, `FINX_LOG`, `FINX_LOG_LEVEL`, `DATABASE_POOL_SIZE` | no | |
 

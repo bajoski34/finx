@@ -195,9 +195,11 @@ inbox.start();
 
 For your own API, `@finxjs/idempotency` gives each `Idempotency-Key` one response: retries replay it, a reused key with a different body is refused. Both packages, and the TigerBeetle driver's metadata, can live in Postgres, so Finx works the same on one server or twenty. See [packages/webhooks](packages/webhooks/README.md) and [packages/idempotency](packages/idempotency/README.md).
 
-### Route and fail over: never pay twice
+### Route and fail over, without resending on a guess
 
 `@finxjs/orchestration` sends each payout through the cheapest (or most reliable) provider that supports the currency, country and amount, and moves on only when a provider definitely refused. A timeout or a 5xx means "unknown", so the payout stays with that provider instead of risking a second payment elsewhere. Every reference remembers where it went, retries return the earlier result, and a confirmed failure webhook lets the next `payout()` call try another provider. Circuit breakers per provider and currency keep traffic away from a corridor that's down.
+
+What it guarantees, and what it can't: Finx never sends a payout to a second provider unless the first confirmed it wasn't paid. It can't stop a provider from changing its mind afterwards, so a success reported after a confirmed failure becomes a `conflict` that stops all automatic processing and alerts you, and a monitor checks completed payouts for returns the provider never announced. Reconciliation against settlement reports is the final check.
 
 ```ts
 import { PayoutRouter } from '@finxjs/orchestration';

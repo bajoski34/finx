@@ -123,7 +123,7 @@ describe('BridgeAdapter', () => {
   });
 
   describe('webhooks', () => {
-    const payload = JSON.stringify({ event_id: 'wh_1', event_category: 'transfer', event_object: { id: 'tr_1', state: 'payment_processed' } });
+    const payload = JSON.stringify({ event_id: 'wh_1', event_category: 'transfer', event_object: { id: 'tr_1', state: 'payment_processed', source: { payment_rail: 'bridge_wallet' }, destination: { payment_rail: 'ach' } } });
 
     it('accepts a valid signature', () => {
       const bridge = new BridgeAdapter({ apiKey: 'k', webhookPublicKey: publicPem });
@@ -140,7 +140,12 @@ describe('BridgeAdapter', () => {
     it('maps events to core events', () => {
       const bridge = new BridgeAdapter({ apiKey: 'k' });
       expect(bridge.mapWebhook(JSON.parse(payload))).toMatchObject({ type: 'events.payout.completed', id: 'wh_1', provider: 'bridge' });
-      const transfer = (state: string) => bridge.mapWebhook({ event_id: 'w', event_category: 'transfer', event_object: { id: 'tr_1', state, client_reference_id: 'po-1' } });
+      const transfer = (state: string) =>
+        bridge.mapWebhook({
+          event_id: 'w',
+          event_category: 'transfer',
+          event_object: { id: 'tr_1', state, client_reference_id: 'po-1', source: { payment_rail: 'bridge_wallet' }, destination: { payment_rail: 'ach' } },
+        });
       expect(
         ['payment_processed', 'error', 'undeliverable', 'canceled', 'returned', 'refunded', 'payment_submitted', 'awaiting_funds'].map((st) => transfer(st).type),
       ).toEqual([
@@ -154,6 +159,24 @@ describe('BridgeAdapter', () => {
         'events.payout.pending',
       ]);
       expect(transfer('returned').data).toMatchObject({ reference: 'po-1', payout_id: 'tr_1' });
+
+      // Collections use transfers too: fiat in to crypto is a payment, not a payout.
+      const moving = (source: string, destination: string, state = 'payment_processed') =>
+        bridge.mapWebhook({ event_id: 'w', event_category: 'transfer', event_object: { id: 'tr_2', state, client_reference_id: 'r', source: { payment_rail: source }, destination: { payment_rail: destination } } }).type;
+      expect(moving('ach_push', 'ethereum')).toBe('events.payment.succeeded');
+      expect(moving('wire', 'bridge_wallet', 'returned')).toBe('events.payment.refunded');
+      expect(moving('sepa', 'solana', 'error')).toBe('events.payment.failed');
+      expect(moving('sepa', 'solana', 'awaiting_funds')).toBe('events.payment.pending');
+      expect(moving('base', 'wire')).toBe('events.payout.completed');
+      // Not clear which way: reported raw, so nothing settles on a guess.
+      expect(moving('ethereum', 'solana')).toBe('events.bridge.transfer.payment_processed');
+      expect(moving('ach', 'wire')).toBe('events.bridge.transfer.payment_processed');
+      expect(moving('some_new_rail', 'ach')).toBe('events.bridge.transfer.payment_processed');
+      expect(bridge.mapWebhook({ event_id: 'w', event_category: 'transfer', event_object: { id: 'x', state: 'payment_processed' } }).type).toBe('events.bridge.transfer.payment_processed');
+
+      // You can say which way your own transfers go.
+      const mine = new BridgeAdapter({ apiKey: 'k', classifyTransfer: (t) => (t.client_reference_id?.startsWith('po-') ? 'payout' : 'collection') });
+      expect(mine.mapWebhook({ event_id: 'w', event_category: 'transfer', event_object: { state: 'payment_processed', client_reference_id: 'po-9', source: { payment_rail: 'ethereum' }, destination: { payment_rail: 'solana' } } }).type).toBe('events.payout.completed');
       expect(
         bridge.mapWebhook({
           event_category: 'virtual_account.activity',

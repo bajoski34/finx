@@ -48,6 +48,15 @@ describe('SokinAdapter', () => {
     });
   });
 
+  it('says the payout was not sent when the token server fails', async () => {
+    const { fetch, calls } = mockFetch([['POST /oauth/token', { status: 503, body: {} }]]);
+    const sokin = new SokinAdapter({ clientId: 'id', clientSecret: 's', fetch });
+    await expect(
+      sokin.createPayout({ amount: 100, currency: 'GBP', reference: 'r', sourceAccountId: 'acc', beneficiary: { id: 'b' }, providerOptions: { purposeOfPayment: 'p' } }),
+    ).rejects.toMatchObject({ name: 'NotSentError', step: 'authentication' });
+    expect(calls.some((c) => c.url.includes('instruction-requests'))).toBe(false);
+  });
+
   it('requires a purpose of payment', async () => {
     const sokin = new SokinAdapter({ clientId: 'id', clientSecret: 's', fetch: mockFetch([tokenRoute]).fetch });
     await expect(

@@ -18,6 +18,21 @@ export class NotSupportedError extends FinxError {
   }
 }
 
+/**
+ * The request that moves money was never sent, because an earlier step failed: fetching an auth
+ * token, or creating a record the payment needs. The cause may be a timeout, but nothing can have
+ * been paid, so the payout is safe to retry, or to send through another provider.
+ */
+export class NotSentError extends FinxError {
+  constructor(
+    provider: string,
+    public readonly step: string,
+    public readonly cause: unknown,
+  ) {
+    super(`${provider}: the payment request was not sent, because ${step} failed: ${(cause as Error)?.message ?? String(cause)}`, provider);
+  }
+}
+
 /** The provider answered with an error status. `body` holds the parsed response. */
 export class ProviderError extends FinxError {
   constructor(

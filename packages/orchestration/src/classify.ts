@@ -24,6 +24,12 @@ export function classifyPayoutError(error: unknown): Classification {
     return { kind: 'rejected', countsAgainstHealth: false, message };
   }
 
+  // An earlier step failed (auth, a record the payment needs), so the money request never left.
+  // Safe to move on, and it says something about the provider's health.
+  if (e?.name === 'NotSentError') {
+    return { kind: 'rejected', countsAgainstHealth: true, message };
+  }
+
   if (e?.name === 'ProviderError' && typeof e.status === 'number') {
     const status = e.status;
     // 0 is a network error or timeout: the request may have arrived.

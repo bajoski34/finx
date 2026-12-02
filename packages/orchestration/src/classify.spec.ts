@@ -1,4 +1,4 @@
-import { ConfigError, NotSupportedError, ProviderError } from '@finxjs/adapters';
+import { ConfigError, NotSentError, NotSupportedError, ProviderError } from '@finxjs/adapters';
 import { classifyPayoutError } from './classify';
 
 describe('classifyPayoutError', () => {
@@ -16,6 +16,7 @@ describe('classifyPayoutError', () => {
     ['auth error', new ProviderError('p', 401, null), 'rejected'],
     ['not supported', new NotSupportedError('p', 'createPayout'), 'rejected'],
     ['misconfigured', new ConfigError('missing key', 'p'), 'rejected'],
+    ['a step before the money call failed', new NotSentError('p', 'authentication', new ProviderError('p', 0, null)), 'rejected'],
   ])('%s is %s', (_name, error, kind) => {
     expect(classifyPayoutError(error).kind).toBe(kind);
   });

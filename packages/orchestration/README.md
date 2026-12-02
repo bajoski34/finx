@@ -1,6 +1,6 @@
 # @finxjs/orchestration
 
-Payout routing and failover for [Finx](https://github.com/bajoski34/finx). Send each payout through the cheapest or most reliable provider that can take it, move to the next one when a provider refuses, and never pay the same person twice.
+Payout routing and failover for [Finx](https://github.com/bajoski34/finx). Send each payout through the cheapest or most reliable provider that can take it, move to the next one when a provider refuses, and never resend a payout on a guess.
 
 ```bash
 npm install @finxjs/orchestration @finxjs/adapters
@@ -19,6 +19,14 @@ Failover is easy to get wrong. If provider A times out, it may still have sent t
 | Timeout, network error, 5xx, 409 duplicate, or an unexpected throw | **unknown** | Stops, and keeps the reference with that provider until you know |
 
 Each reference is remembered with every provider it was sent to. Calling `payout()` again with the same request never resends: it returns the earlier result. Only a **confirmed** failure, from a webhook or from `resolve()`, frees the reference, and then the next `payout()` call tries a provider it hasn't used yet.
+
+A provider can still change its mind. If one reports success after confirming a failure, the attempt becomes a **conflict**: the beneficiary may have been paid twice (if the payout was rerouted) or paid with money already released. A conflict is final. `payout()` returns `conflict` for that reference, nothing is rerouted or settled automatically, and `onConflict` is called once so you can alert a person.
+
+A step before the money call (an auth token, a record the payment needs) that fails, even by timing out, throws `NotSentError` from the adapter. Nothing can have been paid, so the router treats it as a refusal.
+
+## Returns after completion
+
+Some providers send no webhook when a completed payout comes back. `monitorSettled()` asks the provider about payouts completed in the last 14 days (by default) and turns any return into a reversal, with the event that books it. Run it a few times a day; it pages with `cursor`. The gateway does this every 6 hours.
 
 ## Routing a payout
 

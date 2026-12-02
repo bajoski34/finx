@@ -1,6 +1,6 @@
 import { PayoutRequest } from '@finxjs/core-domain';
 
-export type PayoutState = 'reserving' | 'declined' | 'submitted' | 'unknown' | 'completed' | 'failed' | 'not_sent' | 'reversed';
+export type PayoutState = 'reserving' | 'declined' | 'submitted' | 'unknown' | 'completed' | 'failed' | 'not_sent' | 'reversed' | 'conflict';
 
 /** What the gateway keeps per payout: who owns it, what was asked, and where it is now. */
 export interface PayoutRecord {

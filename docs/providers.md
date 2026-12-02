@@ -118,8 +118,11 @@ No network calls. Payment intents over 100000 minor units fail; confirmations su
 | `events.payout.failed` | Payout failed or rejected; the money never left | Bridge, Nuvion, Flutterwave, Sokin* |
 | `events.payout.cancelled` | Payout cancelled; the money never left | Bridge, Nuvion |
 | `events.payout.reversed` | Payout delivered, then returned or refunded | Bridge |
+| `events.payment.refunded` | A collected payment was returned | Bridge |
 | `events.virtual_account.credit` | Money arrived on a virtual account / account details | Bridge, Nuvion, Sokin |
 | `events.<provider>.<raw type>` | Anything not mapped yet; `raw` holds the original | all |
+
+Bridge reports a transfer as a payout or a payment by where the fiat is: from a Bridge wallet or out to a bank is a payout, from a bank in to crypto is a payment. Transfers it can't place (crypto to crypto, bank to bank, a rail it doesn't know) come as `events.bridge.transfer.<state>` and settle nothing; pass `classifyTransfer` to decide yourself.
 
 Every payout event carries `data.reference`, the reference you passed to `createPayout`, which is how the router and the ledger find the payout. These names are fixed in `PAYOUT_EVENTS` (from `@finxjs/core-domain`), and a shared lifecycle suite checks every adapter end to end (`packages/orchestration/src/adapter-lifecycle.spec.ts`).
 

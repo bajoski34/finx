@@ -45,6 +45,16 @@ export class MemoryRouteStore implements RouteStore {
       .map(copy);
   }
 
+  async listCompleted(sentAfter: Date, limit: number, afterReference?: string): Promise<RouteRecord[]> {
+    const t = sentAfter.getTime();
+    return [...this.records.values()]
+      .filter((r) => r.attempts.some((a) => a.outcome === 'completed' && Date.parse(a.at) >= t))
+      .filter((r) => afterReference === undefined || r.reference > afterReference)
+      .sort((a, b) => (a.reference < b.reference ? -1 : a.reference > b.reference ? 1 : 0))
+      .slice(0, limit)
+      .map(copy);
+  }
+
   async get(reference: string): Promise<RouteRecord | undefined> {
     const r = this.records.get(reference);
     return r ? copy(r) : undefined;

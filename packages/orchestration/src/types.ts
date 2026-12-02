@@ -32,8 +32,11 @@ export interface PayoutRoute {
  * - unknown:   we can't tell (timeout, network error, 5xx); never fail over from here
  * - completed / failed: confirmed later, by a webhook or `resolve()`
  * - reversed:  completed, then returned; never rerouted automatically
+ * - conflict:  confirmed failed, then reported completed. The beneficiary may have been paid twice
+ *              (if the payout was rerouted) or paid after the money was released. Final: nothing
+ *              happens automatically until a person reconciles it.
  */
-export type AttemptOutcome = 'submitted' | 'rejected' | 'unknown' | 'completed' | 'failed' | 'reversed';
+export type AttemptOutcome = 'submitted' | 'rejected' | 'unknown' | 'completed' | 'failed' | 'reversed' | 'conflict';
 
 export interface Attempt {
   provider: string;
@@ -74,4 +77,9 @@ export interface RouteStore {
    * before `before`, oldest first. Used by `PayoutRouter.sweep()`.
    */
   listOpen(before: Date, limit: number): Promise<RouteRecord[]>;
+  /**
+   * References with a completed attempt sent at or after `sentAfter`, in reference order, starting
+   * after `afterReference`. Used by `PayoutRouter.monitorSettled()` to look for later returns.
+   */
+  listCompleted(sentAfter: Date, limit: number, afterReference?: string): Promise<RouteRecord[]>;
 }

@@ -92,9 +92,9 @@ export const Payout = {
     fee: minor,
     status: {
       type: 'string',
-      enum: ['processing', 'declined', 'submitted', 'unknown', 'completed', 'failed', 'not_sent', 'reversed'],
+      enum: ['processing', 'declined', 'submitted', 'unknown', 'completed', 'failed', 'not_sent', 'reversed', 'conflict'],
       description:
-        'submitted: a provider has it. unknown: a provider may have it; Finx is confirming. not_sent: no provider took it, the money is back in the account. declined: not enough funds; retry with the same reference after funding.',
+        'submitted: a provider has it. unknown: a provider may have it; Finx is confirming. not_sent: no provider took it, the money is back in the account. declined: not enough funds; retry with the same reference after funding. conflict: a provider reported success after a confirmed failure, so the beneficiary may have been paid twice; held for review.',
     },
     provider: { type: 'string' },
     reason: { type: 'string' },

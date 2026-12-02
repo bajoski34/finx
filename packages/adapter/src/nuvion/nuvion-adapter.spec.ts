@@ -1,6 +1,8 @@
 import * as crypto from 'node:crypto';
 import { NuvionAdapter, mapNuvionStatus } from './nuvion-adapter';
 import { mockFetch } from '../testing/mock-fetch';
+import { NotSentError } from '../common/errors';
+import { FetchLike } from '../common/http';
 import { NotSupportedError } from '../common/errors';
 
 describe('NuvionAdapter', () => {
@@ -45,6 +47,37 @@ describe('NuvionAdapter', () => {
       narration: 'Invoice 42',
       payment_type: 'bank-transfer',
       unique_reference: 'inv-42',
+    });
+  });
+
+  it('says the payout was not sent when a step before the transfer fails, even by timing out', async () => {
+    const payout = { amount: 100, currency: 'gbp', reference: 'r1', beneficiary: { name: 'A', bank: { sortCode: '040004', accountNumber: '12345678' } } };
+    const timeout: FetchLike = async (url) => {
+      if (url.includes('/counterparties')) throw new Error('socket hang up');
+      return { ok: true, status: 200, text: async () => '{}' };
+    };
+    const a = new NuvionAdapter({ apiKey: 'k', entityId: 'e', accountId: 'acc', fetch: timeout });
+    await expect(a.createPayout(payout)).rejects.toMatchObject({ name: 'NotSentError', step: 'creating the counterparty' });
+
+    const { fetch, calls } = mockFetch([
+      ['POST /counterparties', { body: { data: { counterparty: { id: 'cp_1' } } } }],
+      ['POST /payment-details', { status: 503, body: {} }],
+    ]);
+    const b = new NuvionAdapter({ apiKey: 'k', entityId: 'e', accountId: 'acc', fetch });
+    await expect(b.createPayout(payout)).rejects.toBeInstanceOf(NotSentError);
+    expect(calls.some((c) => c.url.includes('/transfers'))).toBe(false);
+  });
+
+  it('leaves a failure of the transfer itself as a provider error: that one may have moved money', async () => {
+    const { fetch } = mockFetch([
+      ['POST /counterparties', { body: { data: { counterparty: { id: 'cp_1' } } } }],
+      ['POST /payment-details', { body: { data: { payment_detail: { id: 'pd_1' } } } }],
+      ['POST /transfers', { status: 502, body: {} }],
+    ]);
+    const n = new NuvionAdapter({ apiKey: 'k', entityId: 'e', accountId: 'acc', fetch });
+    await expect(n.createPayout({ amount: 100, currency: 'gbp', reference: 'r2', beneficiary: { name: 'A', bank: { sortCode: '040004', accountNumber: '12345678' } } })).rejects.toMatchObject({
+      name: 'ProviderError',
+      status: 502,
     });
   });
 
