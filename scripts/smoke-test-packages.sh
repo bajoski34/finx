@@ -8,10 +8,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" "$ROOT/dist/packages/webhooks" "$ROOT/dist/packages/idempotency" "$ROOT/dist/packages/orchestration" --pack-destination "$WORK" --loglevel=warn >/dev/null
+npm pack "$ROOT/dist/packages/core-domain" "$ROOT/dist/packages/adapter" "$ROOT/dist/packages/ledger" "$ROOT/dist/packages/pricing" "$ROOT/dist/packages/webhooks" "$ROOT/dist/packages/idempotency" "$ROOT/dist/packages/orchestration" "$ROOT/dist/packages/reconciliation" --pack-destination "$WORK" --loglevel=warn >/dev/null
 cd "$WORK"
 npm init -y >/dev/null
-npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz ./finxjs-webhooks-*.tgz ./finxjs-idempotency-*.tgz ./finxjs-orchestration-*.tgz >/dev/null
+npm install --no-audit --no-fund ./finxjs-core-domain-*.tgz ./finxjs-adapters-*.tgz ./finxjs-ledger-*.tgz ./finxjs-pricing-*.tgz ./finxjs-webhooks-*.tgz ./finxjs-idempotency-*.tgz ./finxjs-orchestration-*.tgz ./finxjs-reconciliation-*.tgz >/dev/null
 
 node -e "
 const f = require('@finxjs/adapters');
@@ -73,6 +73,16 @@ const { createAdapter } = require('@finxjs/adapters');
   const res = await r.payout({ reference: 'r1', amount: 100, currency: 'NGN' });
   if (res.status !== 'submitted' || !(await r.payout({ reference: 'r1', amount: 100, currency: 'NGN' })).reused) throw new Error('orchestration broken');
   console.log('orchestration ok');
+})();
+"
+node -e "
+const { reconcilePayouts, toMinorUnits, parseCsv } = require('@finxjs/reconciliation');
+const { Ledger, MemoryLedgerStore } = require('@finxjs/ledger');
+(async () => {
+  if (toMinorUnits('1,500.50', 'NGN') !== 150050n || parseCsv('a,b\\n1,2')[0].b !== '2') throw new Error('reconciliation helpers broken');
+  const r = await reconcilePayouts({ provider: 'p', ledger: new Ledger(new MemoryLedgerStore()), rows: [{ reference: 'x', amount: 1, currency: 'NGN', status: 'completed' }] });
+  if (r.findings[0].kind !== 'missing_in_ledger') throw new Error('reconciliation broken');
+  console.log('reconciliation ok');
 })();
 "
 node check.mjs

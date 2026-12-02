@@ -53,6 +53,23 @@ export function routeStoreConformance(name: string, h: { make(): Promise<RouteSt
       expect(await store.setOutcome(p + 'missing', 'a', 'completed', at(3))).toBeUndefined();
     });
 
+    it('lists open payouts sent before a time, oldest first', async () => {
+      const add = async (ref: string, outcome: 'submitted' | 'unknown' | 'rejected', sent: Date) => {
+        await store.acquire(p + ref, 'H', 60_000, sent);
+        await store.appendAttempt(p + ref, { provider: 'a', outcome, at: sent.toISOString() });
+        await store.release(p + ref);
+      };
+      await add('late', 'submitted', at(100));
+      await add('early', 'unknown', at(10));
+      await add('mid', 'submitted', at(50));
+      await add('refused', 'rejected', at(5));
+      await add('done', 'submitted', at(6));
+      await store.setOutcome(p + 'done', 'a', 'completed', at(7));
+      const mine = (rs: { reference: string }[]) => rs.map((r) => r.reference).filter((r) => r.startsWith(p)).map((r) => r.slice(p.length));
+      expect(mine(await store.listOpen(at(60), 100))).toEqual(['early', 'mid']);
+      expect(mine(await store.listOpen(at(200), 100))).toEqual(['early', 'mid', 'late']);
+    });
+
     it('lets exactly one of many racing callers hold a reference', async () => {
       const results = await Promise.all(Array.from({ length: 20 }, () => store.acquire(p + 'race', 'H', 60_000, t0)));
       expect(results.filter((r) => r.state === 'acquired')).toHaveLength(1);

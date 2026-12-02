@@ -179,6 +179,20 @@ const result = await router.payout({ reference: 'inv-42', amount: 400_000, curre
 
 See [packages/orchestration](packages/orchestration/README.md).
 
+### Reconcile: find what webhooks missed
+
+`@finxjs/reconciliation` checks each provider's settlement report against the ledger and the router's history. It brings the ledger up to date where a webhook was missed, and flags what needs a person: wrong amounts, money released that actually went out, and payouts made by a provider you never routed them to (a possible double payout). Between reports, `router.sweep()` asks providers about payouts that have been in flight too long.
+
+```ts
+import { reconcilePayouts, applyFixes, rowsFromCsv, toMinorUnits } from '@finxjs/reconciliation';
+
+const result = await reconcilePayouts({ provider: 'flutterwave', rows, ledger, router });
+result.bySeverity;                                  // { ok, fixable, warning, critical }
+await applyFixes(result, { payouts, router });      // only missed webhooks; never the critical ones
+```
+
+See [packages/reconciliation](packages/reconciliation/README.md).
+
 Or from the terminal:
 
 ```bash
@@ -236,6 +250,13 @@ flowchart TB
     router["@finxjs/orchestration<br/>routing, failover, circuit breakers"]
     router -->|createPayout| registry
     workers -->|observe| router
+
+    recon["@finxjs/reconciliation<br/>settlement reports, fixes"]
+    reports["Settlement reports<br/>CSV exports"]
+    reports --> recon
+    recon -->|reads| ledger
+    recon -->|reads, resolves| router
+    recon -->|settle missed| payoutl
     inbox -->|verifyWebhook, mapWebhook| registry
 
     core["@finxjs/core-domain<br/>RailAdapter contract, types"]
@@ -258,7 +279,7 @@ flowchart TB
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers,router built
+    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers,router,recon built
     class gateway,jeeves,tele stub
 ```
 
@@ -282,6 +303,7 @@ packages/
   ledger/          @finxjs/ledger: double-entry, two-phase, memory/Postgres/TigerBeetle
   pricing/         @finxjs/pricing: plans, fees, FX markup, signed quotes
   orchestration/   @finxjs/orchestration: payout routing, safe failover, circuit breakers
+  reconciliation/  @finxjs/reconciliation: settlement reports vs ledger, safe fixes
   plugins/         (roadmap)
 ```
 
@@ -332,7 +354,7 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] Pricing: fees, FX markup and signed quotes, held atomically in the ledger
 - [x] Webhook inbox with deduplication, and shared Postgres storage
 - [x] Routing and safe failover between providers, with circuit breakers
-- [ ] Reconciliation: match provider settlement reports against the ledger
+- [x] Reconciliation: settlement reports against the ledger, and a sweep for stuck payouts
 - [ ] Sagas for multi-step flows (collect, convert, pay out)
 - [ ] Python and PHP clients for the API gateway
 

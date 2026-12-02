@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { CoreEvent, PayoutRequest } from '@finxjs/core-domain';
+import { CoreEvent, PayoutRequest, PayoutStatus, RailAdapter } from '@finxjs/core-domain';
 import { classifyPayoutError, Classification } from './classify';
 import { CircuitState, HealthOptions, HealthTracker } from './health';
 import { MemoryRouteStore } from './stores/memory';
@@ -28,6 +28,22 @@ export type PayoutRouteResult =
   | { status: 'reversed'; reference: string; provider: string; attempts: Attempt[]; reused: boolean }
   /** No provider took it, or every one that did confirmed a failure: no money moved. Safe to release the reservation. */
   | { status: 'not_sent'; reference: string; attempts: Attempt[]; candidates: Candidate[]; reused: boolean };
+
+export type SweepOutcome = 'completed' | 'failed' | 'still_pending' | 'needs_manual_check' | 'check_failed' | 'unknown_route';
+
+export interface SweepResult {
+  reference: string;
+  provider: string;
+  outcome: SweepOutcome;
+  /** For completed or failed: the event to pass to `PayoutLedger.settle()` (or your own handler). */
+  event?: CoreEvent & { provider: string };
+  /** True when the payout failed and no provider has it now: call `payout()` again to try another. */
+  canReroute?: boolean;
+  error?: string;
+}
+
+/** Ask a provider what happened to a payout you have no provider id for. */
+export type PayoutLookup = (input: { reference: string; provider: string; adapter: RailAdapter }) => Promise<'completed' | 'failed' | 'pending' | undefined>;
 
 export type RoutingErrorCode = 'reference_required' | 'in_progress' | 'reference_reused' | 'invalid_route';
 
@@ -172,7 +188,8 @@ export class PayoutRouter {
 
   /**
    * Feed a payout webhook back in. Updates the attempt and the provider's health, and says whether
-   * the payout can now be sent elsewhere. Pass events from `@finxjs/webhooks` (they carry `provider`).
+   * the payout can now be sent elsewhere (no provider has it, and an untried route supports the
+   * currency). Pass events from `@finxjs/webhooks` (they carry `provider`).
    */
   async observe(event: CoreEvent & { provider?: string }): Promise<{ reference?: string; outcome?: AttemptOutcome; canReroute: boolean; ignored?: string }> {
     const incoming: AttemptOutcome | undefined =
@@ -196,7 +213,58 @@ export class PayoutRouter {
       if (before === 'submitted' && now === 'failed') this.health.amendToFailure(provider, cur);
       if (before === 'unknown' && now === 'completed') this.health.record(provider, cur, true);
     }
-    return { reference, outcome: now, canReroute: record.attempts.every((a) => !LIVE.includes(a.outcome)) };
+    const tried = new Set(record.attempts.map((a) => a.provider));
+    const cur = currency?.toUpperCase();
+    // Free to reroute, and somewhere left to send it (circuits and limits are checked by payout()).
+    const elsewhere = this.routes.some((r) => r.enabled !== false && !tried.has(r.provider) && (!cur || r.currencies.some((c) => c.toUpperCase() === cur)));
+    return { reference, outcome: now, canReroute: elsewhere && record.attempts.every((a) => !LIVE.includes(a.outcome)) };
+  }
+
+  /**
+   * Find payouts that have been submitted or unknown for longer than `olderThanMs` (default 15
+   * minutes), usually because a webhook never arrived, and ask the provider what happened.
+   * Uses `adapter.getPayout()` when the provider gave an id, otherwise `lookup`. Confirmed results
+   * are recorded with `resolve()` and returned with the event that settles the ledger.
+   * Run it on a schedule, e.g. every few minutes.
+   */
+  async sweep(options: { olderThanMs?: number; limit?: number; lookup?: PayoutLookup } = {}): Promise<SweepResult[]> {
+    const before = new Date(this.now().getTime() - (options.olderThanMs ?? 15 * 60 * 1000));
+    const results: SweepResult[] = [];
+    for (const record of await this.store.listOpen(before, options.limit ?? 100)) {
+      const attempt = record.attempts.find((a) => a.outcome === 'submitted' || a.outcome === 'unknown')!;
+      const base = { reference: record.reference, provider: attempt.provider };
+      const route = this.routes.find((r) => r.provider === attempt.provider);
+      if (!route) {
+        results.push({ ...base, outcome: 'unknown_route' });
+        continue;
+      }
+      let status: 'completed' | 'failed' | 'pending' | undefined;
+      try {
+        if (attempt.providerPayoutId) {
+          status = fromPayoutStatus((await route.adapter.getPayout(attempt.providerPayoutId)).status);
+        } else if (options.lookup) {
+          status = await options.lookup({ reference: record.reference, provider: route.provider, adapter: route.adapter });
+        } else {
+          results.push({ ...base, outcome: 'needs_manual_check' });
+          continue;
+        }
+      } catch (e) {
+        results.push({ ...base, outcome: 'check_failed', error: (e as Error)?.message?.slice(0, 300) ?? String(e) });
+        continue;
+      }
+      if (status !== 'completed' && status !== 'failed') {
+        results.push({ ...base, outcome: status === 'pending' ? 'still_pending' : 'needs_manual_check' });
+        continue;
+      }
+      const r = await this.resolve(record.reference, route.provider, status);
+      results.push({
+        ...base,
+        outcome: status,
+        canReroute: r.canReroute,
+        event: { type: `events.payout.${status}`, provider: route.provider, id: `sweep:${record.reference}:${route.provider}:${status}`, data: { reference: record.reference } },
+      });
+    }
+    return results;
   }
 
   getRecord(reference: string): Promise<RouteRecord | undefined> {
@@ -232,6 +300,13 @@ function fromAttempt(reference: string, a: Attempt, attempts: Attempt[], reused:
   }
   if (a.outcome === 'unknown') return { status: 'unknown', reference, provider: a.provider, attempts, reused };
   return { status: 'reversed', reference, provider: a.provider, attempts, reused };
+}
+
+function fromPayoutStatus(s: PayoutStatus | undefined): 'completed' | 'failed' | 'pending' | undefined {
+  if (s === 'completed') return 'completed';
+  if (s === 'failed' || s === 'cancelled' || s === 'reversed') return 'failed';
+  if (s === 'pending' || s === 'processing') return 'pending';
+  return undefined;
 }
 
 /** Fingerprint of what must not change between retries of one reference. */

@@ -221,6 +221,16 @@ describe('PayoutRouter.observe and resolve', () => {
     expect(b.calls).toHaveLength(1);
   });
 
+  it('cannot reroute when every route has been tried or none takes the currency', async () => {
+    const only = fakeAdapter('only');
+    const router = new PayoutRouter({ routes: [{ provider: 'only', adapter: only.adapter, currencies: ['NGN'] }] });
+    await router.payout(req());
+    expect(await router.observe(event('events.payout.failed', 'only'))).toMatchObject({ outcome: 'failed', canReroute: false });
+    const { router: r2 } = setup();
+    await r2.payout(req({ reference: 'k', currency: 'KES' }));
+    expect(await r2.observe({ type: 'events.payout.failed', provider: 'a', data: { reference: 'k', currency: 'KES' } })).toMatchObject({ canReroute: false });
+  });
+
   it('resolves an unknown payout by hand, then reroutes only if it failed', async () => {
     const { router, a, b } = setup();
     a.respond(reject(0));
@@ -253,5 +263,66 @@ describe('PayoutRouter.observe and resolve', () => {
       await router.observe(event('events.payout.failed', 'a', `w${i}`));
     }
     expect(router.health.get('a', 'NGN').successRate).toBeLessThan(0.5);
+  });
+});
+
+describe('PayoutRouter.sweep', () => {
+  let clock = Date.parse('2026-12-02T08:00:00Z');
+  const make = () => {
+    const a = fakeAdapter('a');
+    const b = fakeAdapter('b');
+    const statuses: Record<string, string | Error> = {};
+    (a.adapter as any).getPayout = async (id: string) => {
+      const s = statuses[id];
+      if (s instanceof Error) throw s;
+      return { id, transactionId: 't', status: s };
+    };
+    const router = new PayoutRouter({
+      routes: [
+        { provider: 'a', adapter: a.adapter, currencies: ['NGN'], cost: () => 1 },
+        { provider: 'b', adapter: b.adapter, currencies: ['NGN'], cost: () => 2 },
+      ],
+      now: () => new Date(clock),
+    });
+    return { router, a, b, statuses };
+  };
+
+  it('asks the provider about old open payouts and returns events to settle', async () => {
+    const { router, statuses } = make();
+    for (const ref of ['done', 'bounced', 'slow', 'fresh']) {
+      if (ref === 'fresh') clock += 20 * 60 * 1000;
+      await router.payout(req({ reference: ref }));
+    }
+    Object.assign(statuses, { a_done: 'completed', a_bounced: 'failed', a_slow: 'processing', a_fresh: 'completed' });
+    const results = await router.sweep({ olderThanMs: 15 * 60 * 1000 });
+    expect(results.map((r) => [r.reference, r.outcome, r.canReroute])).toEqual([
+      ['done', 'completed', false],
+      ['bounced', 'failed', true],
+      ['slow', 'still_pending', undefined],
+    ]);
+    expect(results[0].event).toMatchObject({ type: 'events.payout.completed', provider: 'a', data: { reference: 'done' } });
+    // Recorded: the next sweep only sees the slow one, and the bounced one can be rerouted.
+    expect((await router.sweep({ olderThanMs: 15 * 60 * 1000 })).map((r) => r.reference)).toEqual(['slow']);
+    expect(await router.payout(req({ reference: 'bounced' }))).toMatchObject({ status: 'submitted', provider: 'b' });
+  });
+
+  it('uses a lookup for unknown payouts with no provider id, and flags them when there is none', async () => {
+    const { router, a } = make();
+    a.respond(reject(0));
+    await router.payout(req({ reference: 'lost' }));
+    clock += 60 * 60 * 1000;
+    expect(await router.sweep()).toEqual([{ reference: 'lost', provider: 'a', outcome: 'needs_manual_check' }]);
+    const lookup = jest.fn(async () => 'completed' as const);
+    expect((await router.sweep({ lookup }))[0]).toMatchObject({ outcome: 'completed', canReroute: false });
+    expect(lookup).toHaveBeenCalledWith(expect.objectContaining({ reference: 'lost', provider: 'a' }));
+  });
+
+  it('reports a failed status check without changing anything', async () => {
+    const { router, statuses } = make();
+    await router.payout(req({ reference: 'x' }));
+    statuses['a_x'] = new Error('provider down');
+    clock += 60 * 60 * 1000;
+    expect(await router.sweep()).toEqual([{ reference: 'x', provider: 'a', outcome: 'check_failed', error: 'provider down' }]);
+    expect((await router.getRecord('x'))?.attempts[0].outcome).toBe('submitted');
   });
 });

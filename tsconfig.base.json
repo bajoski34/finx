@@ -25,7 +25,8 @@
       "@finxjs/telemetry": ["packages/telemetry/src/index.ts"],
       "@finxjs/storage": ["packages/storage/src/index.ts"],
       "@finxjs/laravel-adapter": ["packages/laravel-adapter/src/index.ts"],
-      "@finxjs/idempotency": ["packages/idempotency/src/index.ts"]
+      "@finxjs/idempotency": ["packages/idempotency/src/index.ts"],
+      "@finxjs/reconciliation": ["packages/reconciliation/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

@@ -29,6 +29,7 @@ export class PostgresRouteStore implements RouteStore {
       lock_until timestamptz,
       updated_at timestamptz not null default now()
     )`);
+    await this.pool.query(`create index if not exists ${this.t}_attempts on ${this.t} using gin (attempts jsonb_path_ops)`);
   }
 
   async acquire(reference: string, requestHash: string, leaseMs: number, now: Date): Promise<AcquireRouteResult> {
@@ -72,6 +73,23 @@ export class PostgresRouteStore implements RouteStore {
       [reference, provider, outcome],
     );
     return rows[0] ? toRecord(rows[0]) : undefined;
+  }
+
+  async listOpen(before: Date, limit: number): Promise<RouteRecord[]> {
+    const { rows } = await this.pool.query(
+      `select reference, request_hash, attempts, open_at from (
+         select t.reference, t.request_hash, t.attempts,
+           (select min((a->>'at')::timestamptz) from jsonb_array_elements(t.attempts) a
+             where a->>'outcome' in ('submitted', 'unknown')) as open_at
+         from ${this.t} t
+         where t.attempts @> '[{"outcome":"submitted"}]'::jsonb or t.attempts @> '[{"outcome":"unknown"}]'::jsonb
+       ) x
+       where open_at <= $1
+       order by open_at, reference
+       limit $2`,
+      [before, limit],
+    );
+    return rows.map(toRecord);
   }
 
   async get(reference: string): Promise<RouteRecord | undefined> {
