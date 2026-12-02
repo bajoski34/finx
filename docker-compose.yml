@@ -10,7 +10,8 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: finx
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # From .env. Postgres refuses to start without one.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: finx
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -28,7 +29,9 @@ services:
       - '127.0.0.1:3000:3000'
     env_file: .env
     environment:
-      DATABASE_URL: postgres://finx:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/finx
+      # The password is passed separately (pg reads PGPASSWORD), never inside the URL.
+      DATABASE_URL: postgres://finx@postgres:5432/finx
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       # The sandbox refuses to start in production; this local stack opts in on purpose.
       NODE_ENV: development
 

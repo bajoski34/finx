@@ -53,7 +53,7 @@ A payout's `reference` is unique within your organisation. Sending it again neve
 | --- | --- | --- |
 | `FINX_API_KEYS` | yes | JSON array of key records from `keygen`. Only scrypt hashes are stored |
 | `FINX_PROVIDERS` | yes | JSON array of routes: `provider`, `currencies`, optional `adapter`, `countries`, `minAmount`, `maxAmount`, `cost: {fixed, bps}`, `priority`, `enabled`, `defaults` (provider-specific request fields) and `config`. Write secrets as `"env:NAME"` |
-| `DATABASE_URL` | in production | Postgres. Tables are created on start. Without it, storage is in memory and the gateway refuses to start when `NODE_ENV=production` (override: `FINX_ALLOW_MEMORY_STORAGE=true`) |
+| `DATABASE_URL` | in production | Postgres. Tables are created on start. Keep the password out of the URL by setting `PGPASSWORD` (and the other standard `PG*` variables), which the driver reads. Without it, storage is in memory and the gateway refuses to start when `NODE_ENV=production` (override: `FINX_ALLOW_MEMORY_STORAGE=true`) |
 | `FINX_PRICING`, `FINX_QUOTE_SECRET` | no | Pricing plans (JSON, as `@finxjs/pricing` takes them) and a 32+ character secret for signing quotes |
 | `FINX_ROUTING_STRATEGY` | no | `cheapest` (default), `reliable` or `priority` |
 | `FINX_RATE_LIMIT_PER_MINUTE` | no | Per API key, else per IP. Default 600 |
