@@ -45,7 +45,7 @@ The gateway puts everything below behind one HTTP API: accounts, quotes and payo
 
 ```bash
 git clone https://github.com/bajoski34/finx.git && cd finx
-cp .env.example .env
+cp .env.example .env                                            # then set POSTGRES_PASSWORD
 docker compose run --rm gateway node main.js keygen acme '*'   # put the record in FINX_API_KEYS in .env
 docker compose up
 ```

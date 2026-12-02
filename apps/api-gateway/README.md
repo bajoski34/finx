@@ -7,7 +7,7 @@ One HTTP API over the Finx packages: accounts, quotes and payouts across provide
 With Docker (gateway and Postgres):
 
 ```bash
-cp .env.example .env
+cp .env.example .env                                            # then set POSTGRES_PASSWORD
 docker compose run --rm gateway node main.js keygen acme '*'   # add the printed record to FINX_API_KEYS
 docker compose up
 ```

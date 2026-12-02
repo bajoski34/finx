@@ -1,6 +1,6 @@
 # Local Finx: the API gateway and Postgres.
 #
-#   cp .env.example .env            # then add an API key record (see below) and provider keys
+#   cp .env.example .env            # set POSTGRES_PASSWORD, then add an API key record and provider keys
 #   docker compose run --rm gateway node main.js keygen acme '*'
 #   docker compose up
 #
@@ -10,7 +10,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: finx
-      POSTGRES_PASSWORD: finx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: finx
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -28,7 +28,7 @@ services:
       - '127.0.0.1:3000:3000'
     env_file: .env
     environment:
-      DATABASE_URL: postgres://finx:finx@postgres:5432/finx
+      DATABASE_URL: postgres://finx:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/finx
       # The sandbox refuses to start in production; this local stack opts in on purpose.
       NODE_ENV: development
 
