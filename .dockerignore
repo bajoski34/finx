@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+tmp
+.nx/cache
+.nx/workspace-data
+.git
+.env
+.env.*
+*.log

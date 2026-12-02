@@ -39,7 +39,43 @@ The packages run on Node.js 18+ and have no third-party runtime dependencies.
 npm install @finxjs/adapters
 ```
 
-To work on Finx itself (needs Node.js 20+):
+### Or run it as an API, from any language
+
+The gateway puts everything below behind one HTTP API: accounts, quotes and payouts with API keys, idempotency, safe failover and webhooks. It comes with Postgres in Docker Compose, and the sandbox provider is set up so you can try it without provider accounts.
+
+```bash
+git clone https://github.com/bajoski34/finx.git && cd finx
+cp .env.example .env                                            # then set POSTGRES_PASSWORD
+docker compose run --rm gateway node main.js keygen acme '*'   # put the record in FINX_API_KEYS in .env
+docker compose up
+```
+
+```python
+import requests, uuid
+
+api = requests.Session()
+api.headers["Authorization"] = "Bearer fx_..."          # the key keygen printed
+base = "http://localhost:3000"
+
+def post(path, body):
+    r = api.post(base + path, json=body, headers={"Idempotency-Key": str(uuid.uuid4())})
+    r.raise_for_status()
+    return r.json()
+
+post("/v1/accounts", {"id": "ada", "currency": "NGN"})
+post("/v1/accounts/ada/fundings", {"amount": 1_000_000, "reference": "deposit-1"})
+payout = post("/v1/payouts", {
+    "reference": "inv-42", "account_id": "ada", "amount": 400_000, "currency": "NGN",
+    "beneficiary": {"bank": {"bank_code": "044", "account_number": "0690000040"}},
+})
+print(payout["status"], payout["provider"])                # submitted sandbox
+```
+
+The OpenAPI document is served at `/openapi.json` and committed at [packages/contracts/openapi.json](packages/contracts/openapi.json), so you can generate a client for any language. See [apps/api-gateway](apps/api-gateway/README.md) for configuration.
+
+### Working on Finx itself
+
+Needs Node.js 20+:
 
 ```bash
 git clone https://github.com/bajoski34/finx.git
@@ -196,9 +232,10 @@ See [packages/reconciliation](packages/reconciliation/README.md).
 Or from the terminal:
 
 ```bash
-npx nx build cli
-node dist/apps/cli/src/main.js adapter list --currency GBP
-node dist/apps/cli/src/main.js adapter info bridge
+npx nx run-many -t build
+./scripts/package-app.sh cli commander
+node dist/runtime/cli/main.js adapter list --currency GBP
+node dist/runtime/cli/main.js adapter info bridge
 ```
 
 Per-provider setup, required config and quirks are in **[docs/providers.md](docs/providers.md)**.
@@ -213,7 +250,7 @@ flowchart TB
     hooks["Provider webhooks<br/>signed callbacks"]
 
     subgraph apps["apps/"]
-        gateway["API gateway<br/>Fastify, routes are TODO"]
+        gateway["API gateway<br/>accounts, quotes, payouts, OpenAPI"]
         cli["finx CLI<br/>adapter list and info"]
     end
 
@@ -264,34 +301,33 @@ flowchart TB
     tele["Telemetry<br/>logging stubs"]
     providers["Payment provider APIs<br/>HTTPS only"]
 
-    app --> gateway
-    hooks --> inbox
-    gateway -.-> registry
-    gateway -.-> idem
+    app -->|API key| gateway
+    hooks -->|/webhooks/:provider| inbox
+    gateway --> idem
+    gateway -->|reserve| payoutl
+    gateway -->|quote| pricing
+    gateway -->|payout, sweep| router
+    gateway --> inbox
     gateway -.-> tele
     cli --> registry
-    gateway -.-> payoutl
-    gateway -.-> pricing
-    gateway -.-> inbox
-    gateway -.-> router
     adapters -.->|implements| core
     common --> providers
 
     classDef built fill:#E1F5EE,stroke:#0F6E56,color:#04342C
     classDef stub fill:#F1EFE8,stroke:#5F5E5A,color:#2C2C2A
-    class cli,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers,router,recon built
-    class gateway,jeeves,tele stub
+    class cli,gateway,registry,common,flw,bridge,nuvion,sokin,sandbox,core,idem,ledger,payoutl,stores,pricing,inbox,workers,router,recon built
+    class jeeves,tele stub
 ```
 
-Green parts are built and tested; grey parts are stubs or placeholders. Dotted arrows are planned dependencies that aren't wired yet: the gateway doesn't call the adapters, the router, the ledger, the inbox or the idempotency service yet.
+Green parts are built and tested; grey parts are stubs or placeholders, and dotted arrows aren't wired yet.
 
-**A payout, end to end:** your app calls `createAdapter('flutterwave', config).createPayout({ reference, ... })`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint. The inbox checks the signature against the raw body with `verifyWebhook`, turns the payload into a Finx event such as `events.payout.completed` with `mapWebhook`, and stores it once. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
+**A payout, end to end:** your app calls `POST /v1/payouts` on the gateway (or uses the packages directly). The gateway holds the amount in the customer's account, and the router picks a provider and calls its adapter's `createPayout`. The adapter checks the request, converts minor units to what the provider expects, and sends it through the shared `HttpClient`. That client only speaks HTTPS, never retries a money-moving POST that has no idempotency key, caps response size and returns typed errors. The provider later calls your webhook endpoint. The inbox checks the signature against the raw body with `verifyWebhook`, turns the payload into a Finx event such as `events.payout.completed` with `mapWebhook`, and stores it once. If you use the ledger, `PayoutLedger.reserve` holds the amount before the payout is sent, and `settle(event)` posts it, gives it back, or reverses it.
 
 ### Repository layout
 
 ```
 apps/
-  api-gateway/     REST API + webhooks (Fastify)
+  api-gateway/     REST API: accounts, quotes, payouts, webhooks; OpenAPI; Docker
   cli/             finx CLI: list adapters, scaffold, sandbox
 packages/
   core-domain/     RailAdapter contract and shared types
@@ -356,7 +392,8 @@ Finx is built in the open and welcomes contributions of every size: a new provid
 - [x] Routing and safe failover between providers, with circuit breakers
 - [x] Reconciliation: settlement reports against the ledger, and a sweep for stuck payouts
 - [ ] Sagas for multi-step flows (collect, convert, pay out)
-- [ ] Python and PHP clients for the API gateway
+- [x] API gateway: API keys with scopes, idempotency, accounts, quotes, payouts and webhooks; OpenAPI; Docker
+- [ ] Python and PHP clients generated from the OpenAPI document, and an MCP server
 
 ## License
 
