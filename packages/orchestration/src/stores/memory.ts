@@ -1,0 +1,46 @@
+import { nextOutcome } from '../outcome';
+import { AcquireRouteResult, Attempt, AttemptOutcome, RouteRecord, RouteStore } from '../types';
+
+/** In-process route store for tests, demos and single-server deployments. */
+export class MemoryRouteStore implements RouteStore {
+  readonly name = 'memory';
+  private readonly records = new Map<string, RouteRecord & { lockUntil?: number }>();
+
+  async acquire(reference: string, requestHash: string, leaseMs: number, now: Date): Promise<AcquireRouteResult> {
+    let r = this.records.get(reference);
+    if (r && r.requestHash !== requestHash) return { state: 'mismatch' };
+    if (r?.lockUntil !== undefined && r.lockUntil > now.getTime()) return { state: 'busy' };
+    if (!r) {
+      r = { reference, requestHash, attempts: [] };
+      this.records.set(reference, r);
+    }
+    r.lockUntil = now.getTime() + leaseMs;
+    return { state: 'acquired', record: copy(r) };
+  }
+
+  async appendAttempt(reference: string, attempt: Attempt): Promise<void> {
+    this.records.get(reference)?.attempts.push({ ...attempt });
+  }
+
+  async release(reference: string): Promise<void> {
+    const r = this.records.get(reference);
+    if (r) r.lockUntil = undefined;
+  }
+
+  async setOutcome(reference: string, provider: string, outcome: AttemptOutcome, _at: Date): Promise<RouteRecord | undefined> {
+    const r = this.records.get(reference);
+    const a = r?.attempts.find((x) => x.provider === provider);
+    if (!r || !a) return undefined;
+    a.outcome = nextOutcome(a.outcome, outcome as 'completed' | 'failed');
+    return copy(r);
+  }
+
+  async get(reference: string): Promise<RouteRecord | undefined> {
+    const r = this.records.get(reference);
+    return r ? copy(r) : undefined;
+  }
+}
+
+function copy(r: RouteRecord): RouteRecord {
+  return { reference: r.reference, requestHash: r.requestHash, attempts: r.attempts.map((a) => ({ ...a })) };
+}
