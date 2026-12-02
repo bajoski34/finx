@@ -16,6 +16,11 @@ describe('toMinorUnits', () => {
     expect(toMinorUnits(v as string, c as string)).toBe(out);
   });
 
+  it('stays fast and bounded on hostile input', () => {
+    expect(() => toMinorUnits('1.' + '0'.repeat(100_000) + 'x', 'NGN')).toThrow(/64/);
+    expect(toMinorUnits('1.' + '0'.repeat(50), 'NGN')).toBe(100n);
+  });
+
   it.each([['1.234', 'NGN'], ['1.5', 'JPY'], ['1e5', 'NGN'], ['abc', 'NGN'], ['', 'NGN'], ['1.2.3', 'NGN'], ['$5', 'USD']])('refuses %s %s', (v, c) => {
     expect(() => toMinorUnits(v, c)).toThrow();
   });

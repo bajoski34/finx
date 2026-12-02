@@ -14,12 +14,15 @@ export function currencyExponent(currency: string): number {
  */
 export function toMinorUnits(value: string | number, currency: string, exponent = currencyExponent(currency)): bigint {
   let s = typeof value === 'number' ? String(value) : value.trim();
+  if (s.length > 64) throw new Error('amount is longer than 64 characters');
   if (/e/i.test(s)) throw new Error(`amount "${value}" uses an exponent; export plain decimals`);
   s = s.replace(/,/g, '');
   const m = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(s);
   if (!m) throw new Error(`"${value}" is not a decimal amount`);
   const [, sign, whole, frac = ''] = m;
-  const trimmed = frac.replace(/0+$/, '');
+  let end = frac.length;
+  while (end > 0 && frac[end - 1] === '0') end--;
+  const trimmed = frac.slice(0, end);
   if (trimmed.length > exponent) throw new Error(`"${value}" has more decimals than ${currency} allows`);
   const minor = BigInt(whole) * 10n ** BigInt(exponent) + BigInt((trimmed || '0').padEnd(exponent, '0') || '0');
   return sign === '-' ? -minor : minor;
