@@ -1,4 +1,4 @@
-import { nextOutcome } from '../outcome';
+import { IncomingOutcome, nextOutcome } from '../outcome';
 import { AcquireRouteResult, Attempt, AttemptOutcome, RouteRecord, RouteStore } from '../types';
 
 /** In-process route store for tests, demos and single-server deployments. */
@@ -31,7 +31,7 @@ export class MemoryRouteStore implements RouteStore {
     const r = this.records.get(reference);
     const a = r?.attempts.find((x) => x.provider === provider);
     if (!r || !a) return undefined;
-    a.outcome = nextOutcome(a.outcome, outcome as 'completed' | 'failed');
+    a.outcome = nextOutcome(a.outcome, outcome as IncomingOutcome);
     return copy(r);
   }
 

@@ -1,5 +1,5 @@
 import * as crypto from 'node:crypto';
-import { Beneficiary, CoreEvent, PayoutRequest } from '@finxjs/core-domain';
+import { Beneficiary, CoreEvent, PAYOUT_EVENTS, PayoutRequest } from '@finxjs/core-domain';
 import { Ledger, LedgerError, PayoutLedger } from '@finxjs/ledger';
 import { PayoutRouter, PayoutRouteResult, RoutingError, SweepResult } from '@finxjs/orchestration';
 import { Pricing, PricingError, Quote, payoutReservation, signQuote, verifyQuote } from '@finxjs/pricing';
@@ -213,7 +213,9 @@ export class GatewayService {
     const record = await this.d.records.get(id);
     const seen = await this.d.router.observe(event);
 
-    if (event.type === 'events.payout.failed' && seen.canReroute && record) {
+    // Not paid (failed or cancelled), and another provider can take it: keep the money held and resend.
+    // Never for a reversal: that money went out once already.
+    if ((event.type === PAYOUT_EVENTS.failed || event.type === PAYOUT_EVENTS.cancelled) && seen.canReroute && record) {
       const routed = await this.d.router.payout(record.request);
       if (routed.status !== 'not_sent') {
         await this.afterRouting(id, routed);
@@ -222,7 +224,8 @@ export class GatewayService {
     }
     const settled = await this.d.payouts.settle({ ...event, data: { ...event.data, reference: id } });
     if (record && settled.action !== 'ignored') {
-      const state: PayoutState = settled.action === 'posted' ? 'completed' : settled.action === 'reversed' ? 'reversed' : 'failed';
+      const state: PayoutState =
+        settled.action === 'posted' ? 'completed' : settled.action === 'reversed' || event.type === PAYOUT_EVENTS.reversed ? 'reversed' : 'failed';
       await this.d.records.update(id, { state, ...(event.provider ? { provider: event.provider } : {}) }, this.now());
     }
     return { action: settled.action, reference: id };

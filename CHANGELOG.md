@@ -27,6 +27,13 @@ Not on npm: run it with `docker compose up` or build it from source. It puts the
 
 ### Changes since 0.4.0 (never published)
 
+- **Fix: Bridge payout webhooks were not reaching the router, and returns were never booked.** Bridge emitted `events.transfer.*` while the router and gateway listen for `events.payout.*`, and returned, refunded or cancelled transfers became a generic `events.transfer.updated` that nothing handled, so a returned payout stayed "completed" in the ledger. Bridge now reports the standard payout lifecycle.
+- New `events.payout.reversed` event and `PAYOUT_EVENTS` constants in `@finxjs/core-domain`: every adapter reports payouts with the same five names and your reference. The router records a reversal as final (never rerouted), the ledger books it, the sweep reports it, and reconciliation fixes use it.
+- A shared lifecycle suite runs every adapter's signed webhooks through the inbox, router and ledger (completed, failed, cancelled, reversed, pending, duplicates), and fails when a registered adapter has no fixture.
+- **Fix: Sokin webhooks used Sokin's own id as the payout reference**, so they could never match a payout. They now carry no reference and are ignored safely; Sokin payouts are settled by the sweep.
+- **Fix: the router's request fingerprint now includes `sourceAccountId` and `providerOptions`**, so a reference can't be reused for a payout from a different account or with different provider options.
+- The gateway reroutes cancelled payouts (as well as failed ones) when another provider can take them.
+
 - New packages: `@finxjs/orchestration` and `@finxjs/reconciliation`; `@finxjs/idempotency` is now published.
 - `@finxjs/idempotency`: storage moved behind an `IdempotencyStore` interface, with a Postgres store. The `IdempotencyService` API is unchanged; the `storage` config option is deprecated in favour of `store`.
 - `@finxjs/adapters`: the sandbox adapter takes a `delayMs` option, and its default simulated latency drops from 5 seconds to 500 ms.

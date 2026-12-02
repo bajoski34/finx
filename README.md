@@ -129,8 +129,8 @@ app.post('/webhooks/bridge', express.raw({ type: 'application/json' }), (req, re
     return res.sendStatus(400);
   }
   const event = bridge.mapWebhook(JSON.parse(raw));
-  // event.type is one of: events.payout.completed, events.payout.failed,
-  // events.transfer.completed, events.virtual_account.credit, ... or events.<provider>.<raw type>
+  // event.type is one of: events.payout.completed / failed / cancelled / reversed / pending,
+  // events.virtual_account.credit, ... or events.<provider>.<raw type>
   res.sendStatus(200);
 });
 ```

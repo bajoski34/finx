@@ -113,10 +113,14 @@ No network calls. Payment intents over 100000 minor units fail; confirmations su
 | Event | Meaning | Emitted by |
 |---|---|---|
 | `events.payment.succeeded` / `.failed` / `.pending` | Customer payment outcome | Flutterwave |
-| `events.payout.pending` | Payout created | Nuvion, Flutterwave |
-| `events.payout.completed` | Payout delivered | Nuvion, Sokin, Flutterwave |
-| `events.payout.failed` | Payout failed or rejected | Nuvion, Sokin, Flutterwave |
-| `events.payout.cancelled` | Payout cancelled | Nuvion |
-| `events.transfer.completed` / `.failed` / `.updated` | Transfer state change | Bridge |
+| `events.payout.pending` | Payout accepted or in progress | Bridge, Nuvion, Flutterwave |
+| `events.payout.completed` | Payout delivered | Bridge, Nuvion, Flutterwave, Sokin* |
+| `events.payout.failed` | Payout failed or rejected; the money never left | Bridge, Nuvion, Flutterwave, Sokin* |
+| `events.payout.cancelled` | Payout cancelled; the money never left | Bridge, Nuvion |
+| `events.payout.reversed` | Payout delivered, then returned or refunded | Bridge |
 | `events.virtual_account.credit` | Money arrived on a virtual account / account details | Bridge, Nuvion, Sokin |
 | `events.<provider>.<raw type>` | Anything not mapped yet; `raw` holds the original | all |
+
+Every payout event carries `data.reference`, the reference you passed to `createPayout`, which is how the router and the ledger find the payout. These names are fixed in `PAYOUT_EVENTS` (from `@finxjs/core-domain`), and a shared lifecycle suite checks every adapter end to end (`packages/orchestration/src/adapter-lifecycle.spec.ts`).
+
+\* Sokin's webhooks carry Sokin's ids, not your reference, and its docs don't yet describe a field that echoes it. Sokin payouts are settled by `PayoutRouter.sweep()`, which looks each one up with `getPayout`. Flutterwave and Nuvion don't send a webhook for returned payouts; reconciliation and the sweep catch those.

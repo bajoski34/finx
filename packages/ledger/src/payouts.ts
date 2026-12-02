@@ -36,7 +36,9 @@ export type SettleOutcome =
   | { action: 'ignored'; reason: 'not_a_payout_event' | 'no_reference' | 'unknown_payout'; reference?: string };
 
 const COMPLETED = new Set(['events.payout.completed', 'events.transfer.completed']);
-const FAILED = new Set(['events.payout.failed', 'events.payout.cancelled', 'events.transfer.failed']);
+// A reversal settles like a failure: a reserved payout is released, a committed one is reversed.
+// The events.transfer.* names are kept for events recorded by Finx 0.4 and earlier.
+const FAILED = new Set(['events.payout.failed', 'events.payout.cancelled', 'events.payout.reversed', 'events.transfer.failed']);
 
 const entryId = (reference: string) => `payout:${reference}`;
 

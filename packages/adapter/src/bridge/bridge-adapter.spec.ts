@@ -139,7 +139,21 @@ describe('BridgeAdapter', () => {
 
     it('maps events to core events', () => {
       const bridge = new BridgeAdapter({ apiKey: 'k' });
-      expect(bridge.mapWebhook(JSON.parse(payload))).toMatchObject({ type: 'events.transfer.completed', id: 'wh_1', provider: 'bridge' });
+      expect(bridge.mapWebhook(JSON.parse(payload))).toMatchObject({ type: 'events.payout.completed', id: 'wh_1', provider: 'bridge' });
+      const transfer = (state: string) => bridge.mapWebhook({ event_id: 'w', event_category: 'transfer', event_object: { id: 'tr_1', state, client_reference_id: 'po-1' } });
+      expect(
+        ['payment_processed', 'error', 'undeliverable', 'canceled', 'returned', 'refunded', 'payment_submitted', 'awaiting_funds'].map((st) => transfer(st).type),
+      ).toEqual([
+        'events.payout.completed',
+        'events.payout.failed',
+        'events.payout.failed',
+        'events.payout.cancelled',
+        'events.payout.reversed',
+        'events.payout.reversed',
+        'events.payout.pending',
+        'events.payout.pending',
+      ]);
+      expect(transfer('returned').data).toMatchObject({ reference: 'po-1', payout_id: 'tr_1' });
       expect(
         bridge.mapWebhook({
           event_category: 'virtual_account.activity',

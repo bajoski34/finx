@@ -1,6 +1,7 @@
 import * as crypto from 'node:crypto';
 import {
   CoreEvent,
+  PAYOUT_EVENTS,
   PaymentIntent,
   PayoutRef,
   PayoutRequest,
@@ -225,12 +226,19 @@ export class BridgeAdapter extends BaseAdapter {
     const base = { id: event?.event_id, provider: 'bridge', raw: event };
 
     if (category === 'transfer') {
+      // Bridge transfers are what createPayout creates, so they report the standard payout lifecycle.
       const status = mapTransferState(obj.state);
-      const type = status === 'completed' ? 'events.transfer.completed' : status === 'failed' ? 'events.transfer.failed' : 'events.transfer.updated';
+      const type =
+        status === 'completed' ? PAYOUT_EVENTS.completed
+        : status === 'failed' ? PAYOUT_EVENTS.failed
+        : status === 'cancelled' ? PAYOUT_EVENTS.cancelled
+        : status === 'reversed' ? PAYOUT_EVENTS.reversed
+        : PAYOUT_EVENTS.pending;
       return {
         ...base,
         type,
         data: {
+          payout_id: obj.id,
           transfer_id: obj.id,
           state: obj.state,
           amount: obj.amount,
