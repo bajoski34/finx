@@ -1,0 +1,39 @@
+{
+  "name": "@finxjs/reconciliation",
+  "version": "0.4.0",
+  "type": "commonjs",
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "description": "Reconcile provider settlement reports against the Finx ledger and routing history: find missed webhooks, wrong amounts and possible double payouts, and fix only what is safe to fix.",
+  "keywords": [
+    "reconciliation",
+    "settlement",
+    "payments",
+    "payouts",
+    "ledger",
+    "fintech",
+    "csv"
+  ],
+  "license": "ISC",
+  "author": "Abraham Olaobaju",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bajoski34/finx.git",
+    "directory": "packages/reconciliation"
+  },
+  "homepage": "https://github.com/bajoski34/finx#readme",
+  "bugs": {
+    "url": "https://github.com/bajoski34/finx/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ]
+}

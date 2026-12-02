@@ -35,6 +35,16 @@ export class MemoryRouteStore implements RouteStore {
     return copy(r);
   }
 
+  async listOpen(before: Date, limit: number): Promise<RouteRecord[]> {
+    const t = before.getTime();
+    const open = (r: RouteRecord) => r.attempts.find((a) => (a.outcome === 'submitted' || a.outcome === 'unknown') && Date.parse(a.at) <= t);
+    return [...this.records.values()]
+      .filter(open)
+      .sort((a, b) => Date.parse(open(a)!.at) - Date.parse(open(b)!.at))
+      .slice(0, limit)
+      .map(copy);
+  }
+
   async get(reference: string): Promise<RouteRecord | undefined> {
     const r = this.records.get(reference);
     return r ? copy(r) : undefined;

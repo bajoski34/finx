@@ -78,7 +78,21 @@ inbox.on('events.payout.completed', async (event) => {
 });
 ```
 
-`observe` updates the attempt and the provider's health. A failure after a completion is recorded as a reversal and is never rerouted automatically.
+`observe` updates the attempt and the provider's health. `canReroute` is true only when no provider has the payout and an untried route supports its currency. A failure after a completion is recorded as a reversal and is never rerouted automatically.
+
+## Payouts stuck in flight
+
+Webhooks get lost. `sweep()` finds payouts that have been submitted or unknown for longer than `olderThanMs` (15 minutes by default) and asks the provider what happened: `adapter.getPayout()` when the provider returned an id, or a `lookup` function you supply when it didn't (for example after a timeout).
+
+```ts
+for (const r of await router.sweep({ olderThanMs: 15 * 60_000 })) {
+  if (r.event) await payouts.settle(r.event);                 // completed or failed: settle the ledger
+  if (r.canReroute) await router.payout(await loadPayoutRequest(r.reference));
+  if (r.outcome === 'needs_manual_check') alert(r);           // no id and no lookup
+}
+```
+
+Outcomes are `completed`, `failed`, `still_pending`, `needs_manual_check` and `check_failed` (the status call itself failed; nothing was changed). For daily settlement reports, see [`@finxjs/reconciliation`](../reconciliation/README.md).
 
 ## Health and circuit breakers
 
